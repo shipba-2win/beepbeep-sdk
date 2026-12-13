@@ -3,12 +3,14 @@ import {
   createBeepBeepClient,
   DEFAULT_CHIRP_SPEC,
   NEAR_ULTRASONIC_CHIRP_SPEC,
+  type RoundAborted,
   RoundAbortedError,
   type RoundResult,
   type SessionEventName,
   webAudioEngine,
 } from "@beep-beep/sdk";
 import { summarise, toWav, withRecordingTap } from "./diagnostics";
+import { setUpGroundTruth } from "./ground-truth";
 import { createTrackerView } from "./tracker";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -117,22 +119,28 @@ function getClient() {
 // Every Round's recording is summarised here and uploaded to the playground server
 // (playground/recordings/), so a failed Round can be replayed offline.
 let lastRecording: Blob | null = null;
-const audio = withRecordingTap(webAudioEngine, (samples, sampleRate) => {
-  if (!session || samples.length === 0) return;
-  const ready = session.peers.filter((p) => p.role === "peer" && p.status === "ready").length;
-  const summary = summarise(samples, sampleRate, session.chirp, Math.max(ready, 2));
-  log("heard", summary);
-  lastRecording = toWav(samples, sampleRate);
-  const meta = new URLSearchParams({
-    name: session.self.name,
-    peerId: session.self.id,
-    session: session.code,
-    summary: JSON.stringify(summary),
-    chirp: JSON.stringify(session.chirp),
-    ua: navigator.userAgent,
-  });
-  void fetch(`/debug/recording?${meta}`, { method: "POST", body: lastRecording }).catch(() => {});
-});
+const groundTruth = setUpGroundTruth({ getSession: () => session, log, setStatus });
+const audio = withRecordingTap(
+  webAudioEngine,
+  (samples, sampleRate) => {
+    groundTruth.onRecording(samples, sampleRate);
+    if (!session || samples.length === 0) return;
+    const ready = session.peers.filter((p) => p.role === "peer" && p.status === "ready").length;
+    const summary = summarise(samples, sampleRate, session.chirp, Math.max(ready, 2));
+    log("heard", summary);
+    lastRecording = toWav(samples, sampleRate);
+    const meta = new URLSearchParams({
+      name: session.self.name,
+      peerId: session.self.id,
+      session: session.code,
+      summary: JSON.stringify(summary),
+      chirp: JSON.stringify(session.chirp),
+      ua: navigator.userAgent,
+    });
+    void fetch(`/debug/recording?${meta}`, { method: "POST", body: lastRecording }).catch(() => {});
+  },
+  (mic) => groundTruth.onUnlock(mic),
+);
 
 function attach(s: BeepBeepSession): void {
   session = s;
@@ -140,6 +148,8 @@ function attach(s: BeepBeepSession): void {
   const events: SessionEventName[] = ["round", "aborted", "state", "error", "peers"];
   for (const name of events) {
     s.on(name, (payload) => {
+      if (name === "round") groundTruth.onRound(payload as RoundResult);
+      if (name === "aborted") groundTruth.onAborted(payload as RoundAborted);
       if (name === "peers") renderPeers();
       else log(name, payload);
       if (name === "round") trackerView.add(payload as RoundResult);

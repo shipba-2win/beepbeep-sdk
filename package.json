@@ -13,6 +13,7 @@
     "test": "bun test --conditions=beepbeep-source --pass-with-no-tests",
     "build": "tsc -b && bun run --filter '*' build",
     "playground": "bun playground/serve.ts",
+    "analyze": "bun --conditions=beepbeep-source playground/analyze.ts",
     "prepare": "lefthook install",
     "check:pack": "bun run scripts/check-pack.ts",
     "check:install": "bun run scripts/verify-install.ts"

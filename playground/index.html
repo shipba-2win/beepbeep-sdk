@@ -34,6 +34,14 @@
       <label>at <input id="calibrate-cm" type="number" value="100" size="5" /> cm</label>
     </p>
 
+    <p>
+      <strong>Test at known distance</strong>
+      <label><input id="gt-enabled" type="checkbox" /> save ground truth</label>
+      <label>true distance <input id="gt-cm" type="number" value="100" size="5" /> cm</label>
+      <label>Rounds <input id="gt-rounds" type="number" value="10" min="1" max="200" size="3" /></label>
+      <button type="button" id="gt-run">Run</button>
+    </p>
+
     <p>Status: <span id="status">idle</span></p>
 
     <h2>Peers</h2>

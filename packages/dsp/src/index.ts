@@ -1,3 +1,4 @@
+export * from "./calibration";
 export { chirpLength, generateChirp } from "./chirp";
 export type { ChirpHit, DetectOptions } from "./detect";
 export { detectChirps } from "./detect";
