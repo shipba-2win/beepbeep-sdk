@@ -9,8 +9,11 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_CHIRP_SPEC } from "@beep-beep/sdk";
 import { saveGroundTruth } from "./ground-truth-store";
 import index from "./index.html";
+import { handleRoom } from "./room-server";
+import { createRoomStore } from "./room-store";
 
 const dir = import.meta.dir;
 const port = Number(process.env.PORT ?? 8443);
@@ -89,6 +92,9 @@ const frame = (msg: string | Buffer): string | Uint8Array<ArrayBuffer> =>
 const closeCode = (code: number): number =>
   code === 1000 || (code >= 3000 && code <= 4999) ? code : 1011;
 
+// The current room (Session code and Chirp every open page follows), kept in memory.
+const room = createRoomStore({ chirp: DEFAULT_CHIRP_SPEC });
+
 const server = Bun.serve<Relay>({
   hostname: "0.0.0.0",
   port,
@@ -102,6 +108,8 @@ const server = Bun.serve<Relay>({
       if (srv.upgrade(req, { data: { upstream: null, pending: [] } })) return;
       return new Response("Expected a WebSocket upgrade", { status: 426 });
     }
+    const roomResponse = handleRoom(req, url, room);
+    if (roomResponse) return roomResponse;
     if (url.pathname === "/debug/recording" && req.method === "POST")
       return saveRecording(req, url);
     if (url.pathname === "/debug/ground-truth" && req.method === "POST")
