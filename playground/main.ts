@@ -3,11 +3,14 @@ import {
   createBeepBeepClient,
   DEFAULT_CHIRP_SPEC,
   NEAR_ULTRASONIC_CHIRP_SPEC,
+  RoundAbortedError,
+  type RoundResult,
   type SessionEventName,
   webAudioEngine,
 } from "@beep-beep/sdk";
 import { summarise, toWav, withRecordingTap } from "./diagnostics";
 import { describeRepeated, REPEATS } from "./repeats";
+import { createTrackerView } from "./tracker";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -26,6 +29,12 @@ const calibrateCm = $<HTMLInputElement>("calibrate-cm");
 // The Chirp is chosen by whoever creates the Session; joiners use the Session's.
 const chirpSelect = $<HTMLSelectElement>("chirp");
 chirpSelect.value = localStorage.getItem("bb.chirp") ?? "audible";
+
+const continuousToggle = $<HTMLInputElement>("continuous");
+const trackerView = createTrackerView(
+  $("tracker"),
+  () => new Map((session?.peers ?? []).map((p) => [p.id, p.name])),
+);
 
 const buttons = {
   create: $<HTMLButtonElement>("create"),
@@ -134,6 +143,7 @@ function attach(s: BeepBeepSession): void {
     s.on(name, (payload) => {
       if (name === "peers") renderPeers();
       else log(name, payload);
+      if (name === "round") trackerView.add(payload as RoundResult);
       if (name === "state") setStatus(`connection: ${String(payload)}`);
     });
   }
@@ -181,6 +191,8 @@ buttons.leave.onclick = () =>
   guarded("leave", async () => {
     await session?.leave();
     session = null;
+    continuousToggle.checked = false;
+    trackerView.reset();
     renderPeers();
     renderButtons();
     setStatus("left session");
@@ -193,6 +205,21 @@ buttons.measure.onclick = () =>
     setStatus("measured");
     return result && describeRepeated(result);
   });
+
+// "Measure continuously": Rounds back to back until unchecked, the Session ends or one fails.
+continuousToggle.onchange = async () => {
+  while (continuousToggle.checked && session && unlocked) {
+    try {
+      await session.measure();
+    } catch (err) {
+      log("measure failed", err);
+      // An aborted Round (noise, a missed Chirp) is routine: carry on. Anything else stops.
+      if (!(err instanceof RoundAbortedError)) continuousToggle.checked = false;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  setStatus("idle");
+};
 
 buttons.calibrate.onclick = () =>
   guarded("calibrate", async () => {
