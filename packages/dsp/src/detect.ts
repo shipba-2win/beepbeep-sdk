@@ -1,5 +1,6 @@
 import type { Confidence } from "@beep-beep/protocol";
 import { fft, nextPow2 } from "./fft";
+import { PathShape, resolveDirectPath, sharpestEarlyPeak } from "./first-arrival";
 
 /** A Chirp found in a recording; the protocol `Detection` minus its emitter. */
 export interface ChirpHit {
@@ -21,8 +22,30 @@ export interface DetectOptions {
    * 48 kHz (960 samples).
    */
   firstArrivalWindow?: number;
-  /** A peak counts as the direct sound if it is at least this fraction of the strongest one. Default 0.5. */
+  /**
+   * How candidate peaks are rated when looking for the direct sound. `"sharpness"` (default)
+   * follows the BeepBeep paper: a peak is rated by its height over the mean correlation around
+   * it, and the earliest peak at least `firstArrivalRatio` as sharp as the sharpest one wins.
+   * `"amplitude"` rates peaks by plain height (the earlier behaviour, kept for comparison).
+   */
+  firstArrivalMethod?: "sharpness" | "amplitude";
+  /**
+   * A peak counts as the direct sound if its rating (sharpness or height, see
+   * `firstArrivalMethod`) is at least this fraction of the strongest peak's. Default 0.4 for
+   * sharpness, 0.5 for amplitude. The paper uses 0.85 for sharpness, which misses a direct sound
+   * under half as loud as its reflection.
+   */
   firstArrivalRatio?: number;
+  /**
+   * Peak-to-noise ratio a candidate must reach (against the median correlation around it) to
+   * count as the direct sound, so noise ripples before the Chirp can't qualify. Default 4.
+   */
+  firstArrivalMinPnr?: number;
+  /**
+   * Half-width in samples of the vicinity whose mean correlation a peak's sharpness is measured
+   * against, beyond the peak's own lobe. Default: half the template length.
+   */
+  sharpnessVicinity?: number;
 }
 
 /**
@@ -30,6 +53,9 @@ export interface DetectOptions {
  * correlation's median over a few seconds of audio.
  */
 const NOISE_PNR = 4;
+
+/** Default share of the sharpest peak's sharpness a peak needs to be taken as the direct sound. */
+const DEFAULT_SHARPNESS_RATIO = 0.4;
 
 /** Confidence in [0, 1] from a peak-to-noise ratio: 0 at NOISE_PNR, 0.5 at ~5.7, 0.9 at ~12.6. */
 function confidenceFromPnr(pnr: number): number {
@@ -49,8 +75,9 @@ function confidenceFromPnr(pnr: number): number {
  * unlike a plain normalised correlation. It is 0 for peaks noise alone produces and above 0.9
  * for a clear Chirp.
  *
- * Each hit is moved to the direct sound: the earliest peak within `firstArrivalWindow` before
- * the strongest one that reaches `firstArrivalRatio` of it.
+ * Each hit is moved to the direct sound, which can be weaker than a reflection: the earliest
+ * peak within `firstArrivalWindow` before the strongest one whose sharpness reaches
+ * `firstArrivalRatio` of the sharpest peak's and that clears the local noise floor.
  *
  * Returns up to `count` hits sorted by position; fewer if the recording is too short.
  */
@@ -111,11 +138,16 @@ export function detectChirps(
 
   const separation = Math.max(1, Math.floor(options.minSeparation ?? m));
   const window = Math.max(0, Math.floor(options.firstArrivalWindow ?? 960));
-  const ratio = options.firstArrivalRatio ?? 0.5;
+  const method = options.firstArrivalMethod ?? "sharpness";
+  const ratio =
+    options.firstArrivalRatio ?? (method === "sharpness" ? DEFAULT_SHARPNESS_RATIO : 0.5);
+  const minPnr = options.firstArrivalMinPnr ?? NOISE_PNR;
+  const vicinity = Math.max(1, Math.floor(options.sharpnessVicinity ?? m / 2));
   // Rank candidates by how far they stand above their surroundings, not by loudness: a quiet
   // far Chirp must beat the louder reverb tail of the Peer's own Chirp.
   const work = cfarScore(env, guard, span, floor);
   const hits: ChirpHit[] = [];
+  let shape: PathShape | undefined;
   for (let c = 0; c < count; c++) {
     let best = -1;
     let bestValue = -1;
@@ -129,14 +161,45 @@ export function detectChirps(
     if (best < 0 || bestValue < 0) break;
     const peak = env[best] as number;
     const noise = Math.max(localNoise(env, best, guard, span), floor);
-    const direct = firstArrival(env, best, window, Math.max(ratio * peak, NOISE_PNR * noise));
+    let sampleIndex: number;
+    if (method === "sharpness") {
+      const minLevel = minPnr * noise;
+      const direct = sharpestEarlyPeak(env, best, window, ratio, minLevel, guard, vicinity);
+      shape ??= pathShape(template, 2 * window + m / 4);
+      sampleIndex = resolveDirectPath(outRe, outIm, env, shape, direct, {
+        window,
+        minLevel,
+        ratio,
+        lobe: shape.lobe,
+      });
+    } else {
+      sampleIndex = refine(
+        env,
+        firstArrival(env, best, window, Math.max(ratio * peak, minPnr * noise)),
+      );
+    }
     const confidence = confidenceFromPnr(peak / noise);
-    hits.push({ sampleIndex: refine(env, direct), confidence });
+    hits.push({ sampleIndex, confidence });
     const lo = Math.max(0, best - separation + 1);
     const hi = Math.min(lags - 1, best + separation - 1);
     for (let k = lo; k <= hi; k++) work[k] = -1;
   }
   return hits.sort((a, b) => a.sampleIndex - b.sampleIndex);
+}
+
+const shapes = new WeakMap<Float32Array | Float64Array, PathShape>();
+
+/**
+ * The template's {@link PathShape}, cached while the template is alive (templates are treated
+ * as immutable). Rebuilt if a larger `reach` is needed.
+ */
+function pathShape(template: Float32Array | Float64Array, reach: number): PathShape {
+  let shape = shapes.get(template);
+  if (!shape || shape.reach < Math.min(Math.ceil(reach), nextPow2(2 * template.length) / 2 - 1)) {
+    shape = new PathShape(template, reach);
+    shapes.set(template, shape);
+  }
+  return shape;
 }
 
 /** Envelope divided by the RMS of its surroundings (`span` each side, skipping `guard`). */
