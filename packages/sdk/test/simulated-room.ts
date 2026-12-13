@@ -1,6 +1,6 @@
 import { synthesizeRecording } from "@beep-beep/dsp";
 import type { ChirpSpec } from "@beep-beep/protocol";
-import type { AudioEngine } from "../src/index";
+import type { AudioEngine, RecordedAudio } from "../src/index";
 
 export interface SimulatedDeviceOptions {
   /** Where the device sits in the room, in cm. */
@@ -21,6 +21,12 @@ export interface SimulatedDeviceOptions {
   reflectionCm?: (recording: number) => number;
   /** Called with the 0-based number of each Chirp this device plays; true plays nothing. */
   mutedWhen?: (chirp: number) => boolean;
+  /**
+   * Called with the 0-based number of each recording. When it returns a number, the recording
+   * comes back with a discontinuity of that many missing samples placed between the earliest and
+   * latest Chirp it holds ("between"), or after the latest ("after"). The audio is not altered.
+   */
+  dropSamples?: (recording: number) => { samples: number; where: "between" | "after" } | null;
 }
 
 interface Emission {
@@ -85,13 +91,14 @@ export class SimulatedDevice implements AudioEngine {
     if (!muted) this.emissions.push({ device: this, at: performance.now() });
   }
 
-  async stopRecording(): Promise<Float32Array> {
+  async stopRecording(): Promise<RecordedAudio> {
     const startedAt = this.startedAt;
     if (startedAt === null) throw new Error("Not recording");
     this.startedAt = null;
     const stoppedAt = performance.now();
     const rate = this.sampleRate;
-    const reflectionCm = this.options.reflectionCm?.(this.recordings++) ?? 0;
+    const recordingNumber = this.recordings++;
+    const reflectionCm = this.options.reflectionCm?.(recordingNumber) ?? 0;
     const chirps = this.emissions
       .filter((e) => e.at >= startedAt && e.at <= stoppedAt)
       .map((e) => {
@@ -100,14 +107,27 @@ export class SimulatedDevice implements AudioEngine {
         const seconds = (e.at - startedAt) / 1000 + cm / 100 / this.room.speedOfSound;
         return { delaySamples: seconds * rate, gain: 1 / (1 + cm / 100) };
       });
-    return synthesizeRecording({
+    const length = Math.floor(((stoppedAt - startedAt) / 1000) * rate);
+    const samples = synthesizeRecording({
       spec: this.room.spec,
       sampleRate: rate,
-      length: Math.floor(((stoppedAt - startedAt) / 1000) * rate),
+      length,
       chirps,
       noiseStd: this.options.noiseStd ?? 0.02,
       seed: this.seed,
     });
+    const delays = chirps.map((c) => c.delaySamples);
+    const drop = this.options.dropSamples?.(recordingNumber);
+    const discontinuities = [];
+    if (drop && delays.length > 0) {
+      const first = Math.min(...delays);
+      const last = Math.max(...delays);
+      const atSample = Math.floor(
+        drop.where === "between" ? (first + last) / 2 : (last + length) / 2,
+      );
+      discontinuities.push({ atSample, samples: drop.samples });
+    }
+    return { samples, sampleRate: rate, discontinuities };
   }
 
   get position() {

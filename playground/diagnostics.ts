@@ -1,5 +1,11 @@
 import { detectChirps, generateChirp } from "@beep-beep/dsp";
-import type { AudioEngine, ChirpSpec, MicSettings } from "@beep-beep/sdk";
+import {
+  type AudioEngine,
+  type ChirpSpec,
+  type Discontinuity,
+  type MicSettings,
+  normalizeRecording,
+} from "@beep-beep/sdk";
 
 /** What one device heard in one Round, as computed in the browser. */
 export interface RecordingSummary {
@@ -11,13 +17,23 @@ export interface RecordingSummary {
   hits: { atMs: number; confidence: number }[];
 }
 
+/** How a recording was captured, and where the engine found samples missing or repeated. */
+export interface CaptureInfo {
+  /** `track-processor` (mic timestamps) or `worklet`; `unknown` for engines that don't say. */
+  path: "track-processor" | "worklet" | "unknown";
+  /** `samples` > 0: missing, < 0: repeated. */
+  discontinuities: Discontinuity[];
+  /** Largest signed timestamp deviation in samples, even when under the tolerance. */
+  maxDeviation: number | null;
+}
+
 /**
  * Wrap an AudioEngine so every finished recording is handed to `onRecording`. The SDK client
  * uses the wrapper exactly like the original engine.
  */
 export function withRecordingTap(
   engine: AudioEngine,
-  onRecording: (samples: Float32Array, sampleRate: number) => void,
+  onRecording: (samples: Float32Array, sampleRate: number, capture: CaptureInfo) => void,
   onUnlock?: (micSettings: MicSettings | null) => void,
 ): AudioEngine {
   let sampleRate = 0;
@@ -31,13 +47,18 @@ export function withRecordingTap(
     },
     startRecording: () => engine.startRecording(),
     async stopRecording() {
-      const samples = await engine.stopRecording();
+      const raw = await engine.stopRecording();
+      const recorded = normalizeRecording(raw, sampleRate);
       try {
-        onRecording(samples, sampleRate);
+        onRecording(recorded.samples, recorded.sampleRate, {
+          path: recorded.path ?? "unknown",
+          discontinuities: recorded.discontinuities,
+          maxDeviation: recorded.maxDeviation ?? null,
+        });
       } catch (err) {
         console.error("recording tap failed", err);
       }
-      return samples;
+      return raw;
     },
     playChirp: (spec) => engine.playChirp(spec),
   };

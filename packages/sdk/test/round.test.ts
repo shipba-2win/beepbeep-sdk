@@ -185,4 +185,52 @@ describe("a Round end to end against the fake server", () => {
     expect(error).not.toBeInstanceOf(RoundAbortedError);
     expect(error).toMatchObject({ code: "not-enough-peers" });
   });
+
+  describe("a recording that dropped samples", () => {
+    test("between the Chirps aborts the Round as low-confidence for that Peer and emits an error", async () => {
+      const a = await join("A", { position: { x: 0, y: 0 } });
+      const b = await join(
+        "B",
+        { position: { x: 120, y: 0 }, dropSamples: () => ({ samples: 64, where: "between" }) },
+        a.session.code,
+      );
+      const errors: BeepBeepError[] = [];
+      a.session.on("error", (e) => errors.push(e));
+      b.session.on("error", (e) => errors.push(e));
+      const aborted: RoundAborted[] = [];
+      a.session.on("aborted", (e) => aborted.push(e));
+
+      const error = await a.session.measure().then(
+        () => null,
+        (e: unknown) => e,
+      );
+
+      expect(error).toBeInstanceOf(RoundAbortedError);
+      expect(error).toMatchObject({ reason: "low-confidence" });
+      await waitFor(() => aborted.length === 1, "abort announced");
+      expect(JSON.stringify(aborted[0])).toContain(b.session.self.id);
+      expect(aborted[0]?.reason).toBe("low-confidence");
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ code: "internal" });
+      expect(errors[0]?.message).toContain("64 samples missing");
+      expect(errors[0]?.message).toMatch(/at sample \d+/);
+    });
+
+    test("outside the span of the Chirps is ignored", async () => {
+      const a = await join("A", { position: { x: 0, y: 0 } });
+      const b = await join(
+        "B",
+        { position: { x: 120, y: 0 }, dropSamples: () => ({ samples: 64, where: "after" }) },
+        a.session.code,
+      );
+      const errors: BeepBeepError[] = [];
+      b.session.on("error", (e) => errors.push(e));
+
+      const result = await a.session.measure();
+
+      expect(result.distances).toHaveLength(1);
+      expect(Math.abs((result.distances[0]?.cm ?? 0) - 120)).toBeLessThan(TOLERANCE_CM);
+      expect(errors).toEqual([]);
+    });
+  });
 });

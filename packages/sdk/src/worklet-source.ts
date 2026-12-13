@@ -4,7 +4,7 @@
  * must not reference anything from this module.
  *
  * While `active`, each 128-frame render quantum of the first input channel is copied and posted to
- * the main thread, where it goes into a ring buffer. A message `{ active: boolean }` toggles it.
+ * the main thread, with the context's frame counter,, where it goes into a ring buffer. A message `{ active: boolean }` toggles it.
  */
 export const CAPTURE_PROCESSOR_NAME = "beepbeep-capture";
 
@@ -19,7 +19,7 @@ class BeepBeepCapture extends AudioWorkletProcessor {
     const channel = inputs[0] && inputs[0][0];
     if (this.active && channel) {
       const copy = new Float32Array(channel);
-      this.port.postMessage(copy, [copy.buffer]);
+      this.port.postMessage({ frame: currentFrame, samples: copy }, [copy.buffer]);
     }
     return true;
   }

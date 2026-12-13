@@ -123,12 +123,12 @@ let lastRecording: Blob | null = null;
 const groundTruth = setUpGroundTruth({ getSession: () => session, log, setStatus });
 const audio = withRecordingTap(
   webAudioEngine,
-  (samples, sampleRate) => {
+  (samples, sampleRate, capture) => {
     groundTruth.onRecording(samples, sampleRate);
     if (!session || samples.length === 0) return;
     const ready = session.peers.filter((p) => p.role === "peer" && p.status === "ready").length;
     const summary = summarise(samples, sampleRate, session.chirp, Math.max(ready, 2));
-    log("heard", summary);
+    log("heard", { ...summary, capture });
     lastRecording = toWav(samples, sampleRate);
     const meta = new URLSearchParams({
       name: session.self.name,
