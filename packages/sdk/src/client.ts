@@ -1,4 +1,4 @@
-import { detectChirps, generateChirp } from "@beepbeep/dsp";
+import { detectChirps, generateChirp, solveSelfOffset } from "@beepbeep/dsp";
 import {
   type ChirpSpec,
   type ClientMessageInput,
@@ -31,6 +31,9 @@ import {
   type SessionEvents,
 } from "./types";
 
+/** How long `calibrate()` waits for the server to confirm the new Self-offset. */
+const ANNOUNCE_TIMEOUT_MS = 3000;
+
 type Welcome = MessageOf<ServerMessage, "welcome">;
 
 /** Replaceable parts of the client, mainly for tests. */
@@ -43,7 +46,7 @@ export interface BeepBeepClientDependencies {
 
 /**
  * Create the real client: a Session lifecycle over a WebSocket to a BeepBeep server.
- * Connects lazily on `create`/`join`. `calibrate` is not implemented yet.
+ * Connects lazily on `create`/`join`.
  */
 export function createBeepBeepClient(
   options: BeepBeepClientOptions,
@@ -66,6 +69,7 @@ export function createBeepBeepClient(
         transport,
         welcome,
         selfOffsetCm,
+        speedOfSound: options.speedOfSound,
         audio,
         reconnect,
         connect: () => Transport.open(options.serverUrl, WS),
@@ -145,6 +149,7 @@ interface RealSessionInit {
   transport: Transport;
   welcome: Welcome;
   selfOffsetCm: number;
+  speedOfSound: number | undefined;
   audio: AudioEngine;
   /** null when reconnecting is off. */
   reconnect: ReconnectPolicy | null;
@@ -261,8 +266,70 @@ class RealSession implements BeepBeepSession {
     });
   }
 
-  async calibrate(): Promise<{ selfOffsetCm: number }> {
-    throw new BeepBeepError("internal", "calibrate() is not implemented yet");
+  /**
+   * Run a Round with `peerId` `knownDistanceCm` away, solve this Peer's Self-offset from it,
+   * keep it for this client and re-announce it with `peer.ready` so the server applies it to all
+   * later Pair Distances.
+   */
+  async calibrate(peerId: PeerId, knownDistanceCm: number): Promise<{ selfOffsetCm: number }> {
+    if (this.self.role !== "peer") {
+      throw new BeepBeepError("forbidden", "Observers can't calibrate");
+    }
+    if (peerId === this.selfId) {
+      throw new BeepBeepError("peer-not-found", "Calibrate against another Peer, not this one");
+    }
+    const other = this.peers.find((p) => p.id === peerId);
+    if (!other) throw new BeepBeepError("peer-not-found", `No other peer ${peerId}`);
+    if (!Number.isFinite(knownDistanceCm) || knownDistanceCm <= 0) {
+      throw new BeepBeepError("invalid-message", "knownDistanceCm must be a positive number");
+    }
+    const sampleRate = this.sampleRate;
+    if (sampleRate === null) {
+      throw new BeepBeepError("internal", "Call unlockAudio() before calibrating");
+    }
+    const result = await this.measure();
+    const solved = solveSelfOffset({
+      peerId: this.selfId,
+      otherId: peerId,
+      otherSelfOffsetCm: other.selfOffsetCm,
+      knownDistanceCm,
+      // A Round may hold more Peers; the solver wants just the pair and their two Chirps.
+      reports: result.reports
+        .filter((r) => r.peerId === this.selfId || r.peerId === peerId)
+        .map((r) => ({
+          ...r,
+          detections: r.detections.filter(
+            (d) => d.emitterId === this.selfId || d.emitterId === peerId,
+          ),
+        })),
+      ...(this.init.speedOfSound === undefined ? {} : { speedOfSound: this.init.speedOfSound }),
+    });
+    if (!solved.ok) {
+      throw new BeepBeepError("internal", `Could not solve the Self-offset: ${solved.error.kind}`);
+    }
+    this.selfOffset = solved.value;
+    this.markReady(sampleRate);
+    await this.announced(solved.value);
+    return { selfOffsetCm: this.selfOffset };
+  }
+
+  /** Resolve once the server's Session state shows this Peer's Self-offset, so later Rounds use it. */
+  private announced(selfOffsetCm: number): Promise<void> {
+    const confirmed = () =>
+      this.snapshot?.peers.some((p) => p.id === this.selfId && p.selfOffsetCm === selfOffsetCm);
+    if (confirmed() || this.connection !== "connected") return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const stop = this.events.on("peers", () => {
+        if (!confirmed()) return;
+        clearTimeout(timer);
+        stop();
+        resolve();
+      });
+      const timer = setTimeout(() => {
+        stop();
+        reject(new BeepBeepError("internal", "The server did not confirm the Self-offset"));
+      }, ANNOUNCE_TIMEOUT_MS);
+    });
   }
 
   async leave(): Promise<void> {
