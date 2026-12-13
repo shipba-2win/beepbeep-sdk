@@ -121,6 +121,24 @@ function renderButtons(): void {
 const clientKey = (s: DeviceSettings, url = serverUrl.value.trim()): string =>
   JSON.stringify([url, s.selfOffsetCm, s.detection]);
 
+/** Peers in the Round being recorded, from `round.start.order`; the "heard" summary expects that many Chirps. */
+let roundSize: number | null = null;
+
+/** The browser's WebSocket, also noting each `round.start` the client receives. */
+class RoundWatchingWebSocket extends WebSocket {
+  constructor(url: string) {
+    super(url);
+    this.addEventListener("message", (event) => {
+      try {
+        const message = JSON.parse(String(event.data));
+        if (message?.type === "round.start") roundSize = message.order.length;
+      } catch {
+        // Not JSON: the client reports it.
+      }
+    });
+  }
+}
+
 function getClient() {
   let url = serverUrl.value.trim();
   if (isBlockedUrl(url)) {
@@ -136,7 +154,10 @@ function getClient() {
   const key = clientKey(settings.get(), url);
   if (!client || clientUrl !== url || builtWith !== key) {
     const { selfOffsetCm, detection } = settings.get();
-    client = createBeepBeepClient({ serverUrl: url, selfOffsetCm, detection }, { audio });
+    client = createBeepBeepClient(
+      { serverUrl: url, selfOffsetCm, detection },
+      { audio, WebSocket: RoundWatchingWebSocket },
+    );
     clientUrl = url;
     builtWith = key;
     log("client", { serverUrl: url, selfOffsetCm, detection });
@@ -178,7 +199,8 @@ const audio = withRecordingTap(
     groundTruth.onRecording(samples, sampleRate);
     if (!session || samples.length === 0) return;
     const ready = session.peers.filter((p) => p.role === "peer" && p.status === "ready").length;
-    const summary = summarise(samples, sampleRate, session.chirp, Math.max(ready, 2));
+    // A Round can cover fewer than the Ready Peers (calibrate, subsets): expect its own Chirps.
+    const summary = summarise(samples, sampleRate, session.chirp, roundSize ?? Math.max(ready, 2));
     log("heard", { ...summary, capture });
     lastRecording = toWav(samples, sampleRate);
     const meta = new URLSearchParams({
