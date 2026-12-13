@@ -38,7 +38,7 @@ const [out, err, code] = await Promise.all([
 if (code !== 0) {
   console.error(
     `Commit message failed commitlint (Conventional Commits: "type(scope): subject", ` +
-      `scopes dsp|protocol|sdk|server|ci|repo|deps, lines <= 100 chars).\n${out}${err}`,
+      `scopes dsp|protocol|sdk|ci|repo|deps, lines <= 100 chars).\n${out}${err}`,
   );
   process.exit(2);
 }

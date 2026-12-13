@@ -32,14 +32,6 @@
         "@beepbeep/protocol": "workspace:*",
       },
     },
-    "packages/server": {
-      "name": "@beepbeep/server",
-      "version": "0.0.0",
-      "dependencies": {
-        "@beepbeep/dsp": "workspace:*",
-        "@beepbeep/protocol": "workspace:*",
-      },
-    },
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.17", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.17", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA=="],
@@ -51,8 +43,6 @@
     "@beepbeep/protocol": ["@beepbeep/protocol@workspace:packages/protocol"],
 
     "@beepbeep/sdk": ["@beepbeep/sdk@workspace:packages/sdk"],
-
-    "@beepbeep/server": ["@beepbeep/server@workspace:packages/server"],
 
     "@biomejs/biome": ["@biomejs/biome@2.6.11", "", { "optionalDependencies": { "@biomejs/cli-android-arm64": "2.6.11", "@biomejs/cli-android-x64": "2.6.11", "@biomejs/cli-darwin-arm64": "2.6.11", "@biomejs/cli-darwin-x64": "2.6.11", "@biomejs/cli-linux-arm64": "2.6.11", "@biomejs/cli-linux-arm64-musl": "2.6.11", "@biomejs/cli-linux-x64": "2.6.11", "@biomejs/cli-linux-x64-musl": "2.6.11", "@biomejs/cli-win32-arm64": "2.6.11", "@biomejs/cli-win32-x64": "2.6.11" }, "bin": { "biome": "bin/biome" } }, "sha512-wq+B0OXvf8+cCQZmkkxA86PGQnzoDnfi5H3fKGMxVSR01eM9ujMHddkTbxGjt1uiUey/H7R6+7NJo7Z6HMY3uA=="],
 
