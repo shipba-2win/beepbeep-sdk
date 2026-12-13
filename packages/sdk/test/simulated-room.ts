@@ -1,0 +1,109 @@
+import { synthesizeRecording } from "@beepbeep/dsp";
+import type { ChirpSpec } from "@beepbeep/protocol";
+import type { AudioEngine } from "../src/index";
+
+export interface SimulatedDeviceOptions {
+  /** Where the device sits in the room, in cm. */
+  position: { x: number; y: number };
+  /** Sample rate of this device's audio context. Default 48000. */
+  sampleRate?: number;
+  /** Distance between this device's speaker and microphone, in cm. Default 0. */
+  selfOffsetCm?: number;
+  /** White noise standard deviation on this device's recording. Default 0.02. */
+  noiseStd?: number;
+  /** A muted device plays nothing, so nobody hears its Chirp. Can be changed between Rounds. */
+  muted?: boolean;
+}
+
+interface Emission {
+  device: SimulatedDevice;
+  /** `performance.now()` in ms. Only differences matter: the BeepBeep formula cancels the rest. */
+  at: number;
+}
+
+/**
+ * A room of devices at known positions. Each device is an `AudioEngine`. When a device stops
+ * recording, its recording is synthesized with dsp's `synthesizeRecording`: every Chirp played
+ * since it started arrives after (playback time + distance / speed of sound), measured in the
+ * recording device's own samples.
+ */
+export class SimulatedRoom {
+  private readonly emissions: Emission[] = [];
+  private seed = 1;
+  /** Chirp Spec of the latest Chirp played; every Peer in a Session plays the same one. */
+  spec: ChirpSpec = DEFAULT;
+
+  constructor(readonly speedOfSound = 343) {}
+
+  device(options: SimulatedDeviceOptions): SimulatedDevice {
+    return new SimulatedDevice(this, options, this.seed++, this.emissions);
+  }
+}
+
+export class SimulatedDevice implements AudioEngine {
+  private startedAt: number | null = null;
+  muted: boolean;
+
+  constructor(
+    private readonly room: SimulatedRoom,
+    private readonly options: SimulatedDeviceOptions,
+    private readonly seed: number,
+    private readonly emissions: Emission[],
+  ) {
+    this.muted = options.muted ?? false;
+  }
+
+  get sampleRate(): number {
+    return this.options.sampleRate ?? 48_000;
+  }
+
+  get selfOffsetCm(): number {
+    return this.options.selfOffsetCm ?? 0;
+  }
+
+  async unlock() {
+    return { sampleRate: this.sampleRate };
+  }
+
+  async startRecording() {
+    this.startedAt = performance.now();
+  }
+
+  async playChirp(spec: ChirpSpec) {
+    this.room.spec = spec;
+    if (!this.muted) this.emissions.push({ device: this, at: performance.now() });
+  }
+
+  async stopRecording(): Promise<Float32Array> {
+    const startedAt = this.startedAt;
+    if (startedAt === null) throw new Error("Not recording");
+    this.startedAt = null;
+    const stoppedAt = performance.now();
+    const rate = this.sampleRate;
+    const chirps = this.emissions
+      .filter((e) => e.at >= startedAt && e.at <= stoppedAt)
+      .map((e) => {
+        const cm = e.device === this ? this.selfOffsetCm : distanceCm(e.device, this);
+        const seconds = (e.at - startedAt) / 1000 + cm / 100 / this.room.speedOfSound;
+        return { delaySamples: seconds * rate, gain: 1 / (1 + cm / 100) };
+      });
+    return synthesizeRecording({
+      spec: this.room.spec,
+      sampleRate: rate,
+      length: Math.floor(((stoppedAt - startedAt) / 1000) * rate),
+      chirps,
+      noiseStd: this.options.noiseStd ?? 0.02,
+      seed: this.seed,
+    });
+  }
+
+  get position() {
+    return this.options.position;
+  }
+}
+
+const DEFAULT: ChirpSpec = { f0Hz: 2000, f1Hz: 6000, durationMs: 50, fadeMs: 5 };
+
+function distanceCm(a: SimulatedDevice, b: SimulatedDevice): number {
+  return Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y);
+}

@@ -1,3 +1,4 @@
+import { detectChirps, generateChirp } from "@beepbeep/dsp";
 import {
   type ChirpSpec,
   type ClientMessageInput,
@@ -7,12 +8,14 @@ import {
   type PeerRole,
   PROTOCOL_VERSION,
   type ResumeToken,
+  type RoundId,
   type RoundPhase,
   type RoundResult,
   type ServerMessage,
   type SessionCode,
   type SessionState,
 } from "@beepbeep/protocol";
+import { type AudioEngine, webAudioEngine } from "./audio";
 import { Emitter } from "./emitter";
 import { type ReconnectPolicy, reconnectDelayMs, resolveReconnect } from "./reconnect";
 import { Transport, type WebSocketConstructor } from "./transport";
@@ -30,32 +33,17 @@ import {
 
 type Welcome = MessageOf<ServerMessage, "welcome">;
 
-/** Unlocks audio from a user gesture. The real implementation lands with the AudioEngine. */
-export interface AudioUnlocker {
-  unlock(): Promise<{ sampleRate: number }>;
-}
-
 /** Replaceable parts of the client, mainly for tests. */
 export interface BeepBeepClientDependencies {
   /** Defaults to the global `WebSocket`. */
   WebSocket?: WebSocketConstructor;
-  /** Defaults to creating and resuming a Web Audio `AudioContext`. */
-  audio?: AudioUnlocker;
+  /** Defaults to {@link webAudioEngine}. */
+  audio?: AudioEngine;
 }
-
-const webAudioUnlocker: AudioUnlocker = {
-  async unlock() {
-    const g = globalThis as { AudioContext?: typeof AudioContext };
-    if (!g.AudioContext) throw new BeepBeepError("internal", "Web Audio is not available");
-    const ctx = new g.AudioContext();
-    await ctx.resume();
-    return { sampleRate: ctx.sampleRate };
-  },
-};
 
 /**
  * Create the real client: a Session lifecycle over a WebSocket to a BeepBeep server.
- * Connects lazily on `create`/`join`. `measure` and `calibrate` are not implemented yet.
+ * Connects lazily on `create`/`join`. `calibrate` is not implemented yet.
  */
 export function createBeepBeepClient(
   options: BeepBeepClientOptions,
@@ -63,7 +51,7 @@ export function createBeepBeepClient(
 ): BeepBeepClient {
   const WS = deps.WebSocket ?? (globalThis.WebSocket as WebSocketConstructor | undefined);
   if (!WS) throw new BeepBeepError("internal", "No WebSocket implementation available");
-  const audio = deps.audio ?? webAudioUnlocker;
+  const audio = deps.audio ?? webAudioEngine;
   const selfOffsetCm = options.selfOffsetCm ?? 0;
   const reconnect = resolveReconnect(options.reconnect);
   let sampleRate: number | null = null;
@@ -78,6 +66,7 @@ export function createBeepBeepClient(
         transport,
         welcome,
         selfOffsetCm,
+        audio,
         reconnect,
         connect: () => Transport.open(options.serverUrl, WS),
         onClosed: () => {
@@ -156,6 +145,7 @@ interface RealSessionInit {
   transport: Transport;
   welcome: Welcome;
   selfOffsetCm: number;
+  audio: AudioEngine;
   /** null when reconnecting is off. */
   reconnect: ReconnectPolicy | null;
   /** Open a new connection to the same server. */
@@ -169,6 +159,9 @@ class RealSession implements BeepBeepSession {
   private pending: { resolve(): void; reject(err: BeepBeepError): void } | null = null;
   private measuring: { resolve(r: RoundResult): void; reject(err: Error): void } | null = null;
   private selfOffset: number;
+  private sampleRate: number | null = null;
+  /** The Round this Peer is recording for, if any. */
+  private active: { roundId: RoundId; order: readonly PeerId[]; recording: boolean } | null = null;
   private transport: Transport;
   private resumeToken: ResumeToken;
   private readonly selfId: PeerId;
@@ -237,6 +230,7 @@ class RealSession implements BeepBeepSession {
 
   /** Tell the server this Peer can take part in Rounds. No-op for Observers and closed sessions. */
   markReady(sampleRate: number): void {
+    this.sampleRate = sampleRate;
     if (this.connection === "reconnecting") {
       this.deferredReady = sampleRate;
       return;
@@ -246,8 +240,8 @@ class RealSession implements BeepBeepSession {
   }
 
   /**
-   * Asks the server for a Round and waits for its outcome. Emitting and recording are not
-   * implemented yet, so only the request and the server's verdict are handled here.
+   * Asks the server for a Round and waits for its outcome. While the Round runs, this device
+   * records, plays its Chirp in its Slot and reports its Detections (see `handleRound`).
    */
   measure(): Promise<RoundResult> {
     if (this.connection !== "connected") {
@@ -301,12 +295,19 @@ class RealSession implements BeepBeepSession {
         if (this.roundPhase !== phase) this.events.emit("roundPhase", this.roundPhase);
         return;
       }
+      case "round.start":
+      case "round.emit":
+      case "round.stop":
+        this.handleRound(message);
+        return;
       case "round.result":
+        this.endActiveRound();
         this.events.emit("round", message.result);
         this.measuring?.resolve(message.result);
         this.measuring = null;
         return;
       case "round.aborted": {
+        this.endActiveRound();
         this.events.emit("aborted", message);
         this.measuring?.reject(new RoundAbortedError(message));
         this.measuring = null;
@@ -321,9 +322,72 @@ class RealSession implements BeepBeepSession {
         return;
       }
       default:
-        // round.start/emit/stop need the audio engine and are handled with Rounds.
         return;
     }
+  }
+
+  /** React to the server's Round script: arm, play the Chirp in our Slot, detect and report. */
+  private handleRound(
+    message: MessageOf<ServerMessage, "round.start" | "round.emit" | "round.stop">,
+  ): void {
+    const { audio } = this.init;
+    const run = (step: Promise<void>) =>
+      step.catch((err: unknown) => {
+        this.endActiveRound();
+        this.events.emit(
+          "error",
+          err instanceof BeepBeepError
+            ? err
+            : new BeepBeepError("internal", `Audio failed during the Round: ${String(err)}`),
+        );
+      });
+    if (message.type === "round.start") {
+      if (this.self.role !== "peer" || this.sampleRate === null) return;
+      this.endActiveRound();
+      const round = { roundId: message.roundId, order: message.order, recording: false };
+      this.active = round;
+      run(
+        audio.startRecording().then(() => {
+          round.recording = true;
+          if (this.active === round) {
+            this.transport.send({ type: "round.armed", roundId: round.roundId });
+          } else void audio.stopRecording().catch(() => {});
+        }),
+      );
+      return;
+    }
+    const round = this.active;
+    if (!round || round.roundId !== message.roundId) return;
+    if (message.type === "round.emit") {
+      run(audio.playChirp(this.chirp));
+      return;
+    }
+    run(this.report(round));
+  }
+
+  /** Stop recording, find one Chirp per Emitter and send the Report. */
+  private async report(round: { roundId: RoundId; order: readonly PeerId[] }): Promise<void> {
+    const sampleRate = this.sampleRate as number;
+    const recording = await this.init.audio.stopRecording();
+    if (this.active?.roundId !== round.roundId) return;
+    this.active = null;
+    const template = generateChirp(this.chirp, sampleRate);
+    // Slots are time-ordered, so the i-th Chirp heard is the i-th Emitter's.
+    const hits = detectChirps(recording, template, round.order.length);
+    const detections = hits.flatMap((hit, i) => {
+      const emitterId = round.order[i];
+      return emitterId === undefined
+        ? []
+        : [{ emitterId, sampleIndex: hit.sampleIndex, confidence: hit.confidence }];
+    });
+    this.transport.send({ type: "round.report", roundId: round.roundId, sampleRate, detections });
+  }
+
+  /** Forget the Round in progress and release the microphone. */
+  private endActiveRound(): void {
+    const round = this.active;
+    this.active = null;
+    if (round?.recording) void this.init.audio.stopRecording().catch(() => {});
   }
 
   /** Reject the pending create/join if there is one, otherwise surface an `error` event. */
@@ -343,6 +407,7 @@ class RealSession implements BeepBeepSession {
       this.pending = null;
     }
     this.rejectMeasure();
+    this.endActiveRound();
     const policy = this.init.reconnect;
     if (this.leaving || !policy || this.connection !== "connected") {
       this.finish();

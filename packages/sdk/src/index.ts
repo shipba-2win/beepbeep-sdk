@@ -1,9 +1,6 @@
 export * from "@beepbeep/protocol";
-export {
-  type AudioUnlocker,
-  type BeepBeepClientDependencies,
-  createBeepBeepClient,
-} from "./client";
+export { type AudioEngine, webAudioEngine } from "./audio";
+export { type BeepBeepClientDependencies, createBeepBeepClient } from "./client";
 export {
   createMockClient,
   type MockBeepBeepClient,

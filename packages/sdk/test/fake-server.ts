@@ -5,9 +5,13 @@
  *
  * Resume: a dropped Peer's seat is held for `graceMs` (set by the test, the real value is the
  * server repo's choice). `hello {resumeToken}` inside that window restores the seat; afterwards
- * it answers `resume-failed`. Rounds: only what reconnect tests need (see "Rounds (minimal)").
+ * it answers `resume-failed`. Rounds: a scripted run with just enough abort logic to exercise
+ * `round.aborted`, `busy` and `not-enough-peers` (see "Rounds"); the real rules belong to the
+ * server repo.
  */
+import { computeDistanceMatrix, layout } from "@beepbeep/dsp";
 import {
+  type AbortReason,
   type ChirpSpec,
   type ClientMessage,
   DEFAULT_CHIRP_SPEC,
@@ -17,8 +21,10 @@ import {
   type PeerId,
   PROTOCOL_VERSION,
   parseClientMessage,
+  type Report,
   type ResumeToken,
   type RoundId,
+  type RoundPhase,
   SESSION_CODE_ALPHABET,
   SESSION_CODE_LENGTH,
   type ServerMessage,
@@ -46,13 +52,31 @@ interface Session {
   chirp: ChirpSpec;
   /** In join order. Members stay listed (as `disconnected`) after their socket drops. */
   members: Peer[];
-  /** The running Round, if any. See "Rounds (minimal)". */
-  round: { roundId: RoundId; participants: PeerId[] } | null;
+  /** The running Round, if any. See "Rounds". */
+  round: Round | null;
+}
+
+interface Round {
+  roundId: RoundId;
+  /** Emitters in Slot order. */
+  participants: PeerId[];
+  phase: RoundPhase;
+  armed: Set<PeerId>;
+  reports: Map<PeerId, Report>;
+  timers: Set<ReturnType<typeof setTimeout>>;
 }
 
 export interface FakeServerOptions {
   /** How long a dropped Peer's seat is held, in ms. Default 5000. */
   graceMs?: number;
+  /** Length of each Slot, in ms. Default 150. */
+  slotMs?: number;
+  /** How long Peers get to confirm recording, in ms. Default 2000. */
+  armTimeoutMs?: number;
+  /** How long Peers get to send their Report after `round.stop`, in ms. Default 2000. */
+  collectTimeoutMs?: number;
+  /** A Report with a Detection below this Confidence aborts the Round. Default 0.5. */
+  minConfidence?: number;
 }
 
 export interface FakeServer {
@@ -71,7 +95,13 @@ export interface FakeServer {
   stop(): Promise<void>;
 }
 
-export function startFakeServer({ graceMs = 5000 }: FakeServerOptions = {}): FakeServer {
+export function startFakeServer({
+  graceMs = 5000,
+  slotMs = 150,
+  armTimeoutMs = 2000,
+  collectTimeoutMs = 2000,
+  minConfidence = 0.5,
+}: FakeServerOptions = {}): FakeServer {
   const sessions = new Map<SessionCode, Session>();
   const sockets = new Map<PeerId, ServerWebSocket<Connection>>();
   const seats = new Map<ResumeToken, Seat>();
@@ -86,7 +116,7 @@ export function startFakeServer({ graceMs = 5000 }: FakeServerOptions = {}): Fak
 
   const broadcast = (session: Session) => {
     const round = session.round
-      ? { roundId: session.round.roundId, phase: "emitting" as const }
+      ? { roundId: session.round.roundId, phase: session.round.phase }
       : null;
     const state = { code: session.code, chirp: session.chirp, peers: session.members, round };
     for (const m of session.members) {
@@ -178,9 +208,25 @@ export function startFakeServer({ graceMs = 5000 }: FakeServerOptions = {}): Fak
     }, graceMs);
   };
 
-  // --- Rounds (minimal) -------------------------------------------------------------------------
-  // Just enough for reconnect tests: `round.request` starts a Round that never finishes on its
-  // own, and a participant's drop aborts it with `peer-dropped`. Full Rounds are issue #14.
+  // --- Rounds -----------------------------------------------------------------------------------
+  // request -> start (arming) -> emit one Slot at a time -> stop (collecting) -> result. Aborts:
+  // a participant dropping, an arming or collecting timeout, a malformed Report, low Confidence.
+
+  const later = (round: Round, ms: number, fn: () => void) => {
+    const timer = setTimeout(() => {
+      round.timers.delete(timer);
+      fn();
+    }, ms);
+    round.timers.add(timer);
+  };
+
+  const sendTo = (session: Session, ids: readonly PeerId[], message: ServerMessage) => {
+    for (const id of ids) {
+      const ws = sockets.get(id);
+      const member = session.members.find((m) => m.id === id);
+      if (ws && member?.status !== "disconnected") send(ws, message);
+    }
+  };
 
   const startRound = (ws: ServerWebSocket<Connection>, session: Session, peerId: PeerId) => {
     const me = session.members.find((m) => m.id === peerId);
@@ -190,22 +236,109 @@ export function startFakeServer({ graceMs = 5000 }: FakeServerOptions = {}): Fak
     const ready = session.members.filter((m) => m.status === "ready");
     if (ready.length < 2)
       return fail(ws, "not-enough-peers", "Need 2 ready Peers", "round.request");
-    session.round = {
+    const round: Round = {
       roundId: `round-${crypto.randomUUID()}`,
       participants: ready.map((m) => m.id),
+      phase: "arming",
+      armed: new Set(),
+      reports: new Map(),
+      timers: new Set(),
     };
+    session.round = round;
+    broadcast(session);
+    sendTo(session, round.participants, {
+      type: "round.start",
+      roundId: round.roundId,
+      order: round.participants,
+      slotMs,
+    });
+    later(round, armTimeoutMs, () => {
+      const missing = round.participants.find((id) => !round.armed.has(id)) ?? null;
+      abortRound(session, "arming-timeout", missing);
+    });
+  };
+
+  /** Everyone is recording: play one Slot per Peer in Order, then ask for the Reports. */
+  const emitRound = (session: Session, round: Round) => {
+    for (const t of round.timers) clearTimeout(t);
+    round.timers.clear();
+    round.phase = "emitting";
+    broadcast(session);
+    round.participants.forEach((id, i) => {
+      later(round, i * slotMs, () => {
+        sendTo(session, [id], { type: "round.emit", roundId: round.roundId });
+      });
+    });
+    later(round, round.participants.length * slotMs, () => {
+      round.phase = "collecting";
+      broadcast(session);
+      sendTo(session, round.participants, { type: "round.stop", roundId: round.roundId });
+      later(round, collectTimeoutMs, () => {
+        const missing = round.participants.find((id) => !round.reports.has(id)) ?? null;
+        abortRound(session, "collecting-timeout", missing);
+      });
+    });
+  };
+
+  const finishRound = (session: Session, round: Round) => {
+    const reports = round.participants.map((id) => round.reports.get(id) as Report);
+    for (const report of reports) {
+      const wrongCount =
+        report.detections.length !== round.participants.length ||
+        new Set(report.detections.map((d) => d.emitterId)).size !== report.detections.length;
+      if (wrongCount) return abortRound(session, "detection-count", report.peerId);
+      if (report.detections.some((d) => d.confidence < minConfidence)) {
+        return abortRound(session, "low-confidence", report.peerId);
+      }
+    }
+    const selfOffsetsCm = Object.fromEntries(
+      round.participants.map((id) => [
+        id,
+        session.members.find((m) => m.id === id)?.selfOffsetCm ?? 0,
+      ]),
+    );
+    const matrix = computeDistanceMatrix({ order: round.participants, reports, selfOffsetsCm });
+    if (!matrix.ok) return abortRound(session, "detection-count", null);
+    for (const t of round.timers) clearTimeout(t);
+    session.round = null;
+    const result = {
+      roundId: round.roundId,
+      order: round.participants,
+      distances: matrix.value,
+      layout: layout(round.participants, matrix.value),
+      reports,
+      completedAt: Date.now(),
+    };
+    sendTo(
+      session,
+      session.members.map((m) => m.id),
+      { type: "round.result", result },
+    );
+    broadcast(session);
+  };
+
+  /** End the running Round and tell every connected member, except `skip` (a dropped Peer). */
+  const abortRound = (
+    session: Session,
+    reason: AbortReason,
+    peerId: PeerId | null,
+    skip?: PeerId,
+  ) => {
+    const round = session.round;
+    if (!round) return;
+    for (const t of round.timers) clearTimeout(t);
+    session.round = null;
+    sendTo(
+      session,
+      session.members.map((m) => m.id).filter((id) => id !== skip),
+      { type: "round.aborted", roundId: round.roundId, reason, peerId },
+    );
     broadcast(session);
   };
 
   const abortRoundOnDrop = (session: Session, peerId: PeerId) => {
-    const round = session.round;
-    if (!round?.participants.includes(peerId)) return;
-    session.round = null;
-    for (const m of session.members) {
-      const ws = sockets.get(m.id);
-      if (ws && m.id !== peerId && m.status !== "disconnected") {
-        send(ws, { type: "round.aborted", roundId: round.roundId, reason: "peer-dropped", peerId });
-      }
+    if (session.round?.participants.includes(peerId)) {
+      abortRound(session, "peer-dropped", peerId, peerId);
     }
   };
 
@@ -261,6 +394,26 @@ export function startFakeServer({ graceMs = 5000 }: FakeServerOptions = {}): Fak
         if (!session) return fail(ws, "not-in-session", "Join a session first", type);
         return startRound(ws, session, peerId);
       }
+      case "round.armed": {
+        const round = session?.round;
+        if (!session || !round || round.roundId !== message.roundId) return;
+        if (round.phase !== "arming" || !round.participants.includes(peerId)) return;
+        round.armed.add(peerId);
+        if (round.armed.size === round.participants.length) emitRound(session, round);
+        return;
+      }
+      case "round.report": {
+        const round = session?.round;
+        if (!session || !round || round.roundId !== message.roundId) return;
+        if (round.phase !== "collecting" || !round.participants.includes(peerId)) return;
+        round.reports.set(peerId, {
+          peerId,
+          sampleRate: message.sampleRate,
+          detections: message.detections,
+        });
+        if (round.reports.size === round.participants.length) finishRound(session, round);
+        return;
+      }
       case "session.leave": {
         if (!session) return fail(ws, "not-in-session", "Join a session first", type);
         ws.data.code = null;
@@ -314,6 +467,9 @@ export function startFakeServer({ graceMs = 5000 }: FakeServerOptions = {}): Fak
     },
     connectionTimes,
     stop: () => {
+      for (const session of sessions.values()) {
+        for (const t of session.round?.timers ?? []) clearTimeout(t);
+      }
       for (const seat of seats.values()) if (seat.graceTimer) clearTimeout(seat.graceTimer);
       return server.stop(true);
     },
