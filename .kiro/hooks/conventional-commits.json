@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Conventional commits guard",
+      "trigger": "PreToolUse",
+      "description": "Blocks agent git commits whose -m message fails commitlint (Conventional Commits).",
+      "matcher": "shell",
+      "action": {
+        "type": "command",
+        "command": "bun scripts/kiro-commitlint-hook.ts",
+        "timeout": 30
+      }
+    }
+  ]
+}
