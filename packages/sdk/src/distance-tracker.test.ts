@@ -173,4 +173,24 @@ describe("createDistanceTracker", () => {
     tracker.update({ distances: [{ a: A, b: B, cm: Number.NaN, confidence: 1 }] });
     expect(tracker.get(A, B)?.smoothedCm).toBe(100);
   });
+
+  test("ignores a distance that breaks a triangle (real case: 319.6 next to 73.5 and 68.4)", () => {
+    const C = "p_c";
+    const tracker = createDistanceTracker({ now: () => 0 });
+    const round = (ab: number) => ({
+      distances: [
+        { a: A, b: B, cm: ab, confidence: 0.9 },
+        { a: A, b: C, cm: 73.5, confidence: 0.9 },
+        { a: B, b: C, cm: 68.4, confidence: 0.9 },
+      ],
+    });
+    tracker.update(round(110));
+    const tracks = tracker.update(round(319.6));
+    expect(tracks.map((t) => t.b)).toEqual([C, C]);
+    expect(tracker.get(A, B)?.lastRawCm).toBe(110);
+    expect(tracker.get(A, B)?.rejected).toBe(0);
+    const off = createDistanceTracker({ now: () => 0, consistency: false });
+    off.update(round(319.6));
+    expect(off.get(A, B)?.lastRawCm).toBe(319.6);
+  });
 });

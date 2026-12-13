@@ -114,7 +114,7 @@ export interface BeepBeepSession {
   calibrate(
     peerId: PeerId,
     knownDistanceCm: number,
-    options?: MeasureOptions,
+    options?: CalibrateOptions,
   ): Promise<{ selfOffsetCm: number }>;
 
   /** Leave the Session and close the connection. */
@@ -141,6 +141,39 @@ export class BeepBeepError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** Largest Self-offset `calibrate()` accepts by default, in cm (a laptop's speaker-to-mic span). */
+export const DEFAULT_MAX_SELF_OFFSET_CM = 40;
+
+export interface CalibrateOptions extends MeasureOptions {
+  /**
+   * Reject a solved Self-offset above this, in cm, instead of storing it. Default
+   * {@link DEFAULT_MAX_SELF_OFFSET_CM}. Offsets below 0 are always rejected.
+   */
+  maxSelfOffsetCm?: number;
+}
+
+/**
+ * `calibrate()` solved a Self-offset no device can have, so the measurement it came from was
+ * wrong (devices moved, the known distance was off, or a Chirp was misdetected). Nothing was
+ * stored or announced.
+ */
+export class CalibrationError extends BeepBeepError {
+  override readonly name = "CalibrationError";
+  constructor(
+    /** The Self-offset the measurement implied, in cm. */
+    readonly solvedCm: number,
+    /** The distance measured during calibration, in cm (with the previous Self-offsets). */
+    readonly measuredCm: number,
+    readonly knownDistanceCm: number,
+    readonly maxSelfOffsetCm: number,
+  ) {
+    super(
+      "internal",
+      `Calibration rejected: measured ${measuredCm.toFixed(1)} cm for a known ${knownDistanceCm} cm, which needs a Self-offset of ${solvedCm.toFixed(1)} cm (allowed 0-${maxSelfOffsetCm}). Check that the devices are ${knownDistanceCm} cm apart and still, then try again.`,
+    );
   }
 }
 
