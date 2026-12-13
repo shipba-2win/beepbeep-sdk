@@ -250,6 +250,11 @@ export function parseSettings(raw: RawSettings): ParsedSettings {
   };
 }
 
+/** The stored form values with the Self-offset replaced (rounded to 0.1 cm). */
+export function withSelfOffset(raw: RawSettings, cm: number): RawSettings {
+  return { ...raw, selfOffsetCm: String(Math.round(cm * 10) / 10) };
+}
+
 /** Settings that differ, as `{ path: { from, to } }`, for the log. */
 export function diffSettings(
   before: DeviceSettings,
@@ -414,6 +419,18 @@ export function createSettingsPanel(container: HTMLElement, hooks: SettingsPanel
   method.value = savedRaw[METHOD_KEY] ?? "";
   inputs.set(METHOD_KEY, method);
   deviceBox.append(row("Detection first-arrival method", method));
+  const resetOffset = document.createElement("button");
+  resetOffset.type = "button";
+  resetOffset.id = "reset-offset";
+  resetOffset.textContent = "Reset offset";
+  resetOffset.title = "Forget the calibrated or typed Self-offset (back to 0 cm)";
+  resetOffset.onclick = () => {
+    const input = inputs.get("selfOffsetCm");
+    if (!input) return;
+    input.value = "0";
+    onDeviceEdit();
+  };
+  deviceBox.append(resetOffset);
   const problems = document.createElement("div");
   problems.id = "settings-problems";
   deviceBox.append(problems);
@@ -465,7 +482,7 @@ export function createSettingsPanel(container: HTMLElement, hooks: SettingsPanel
     showSelfOffset(cm: number): void {
       const input = inputs.get("selfOffsetCm");
       if (!input) return;
-      input.value = String(Math.round(cm * 10) / 10);
+      input.value = withSelfOffset({}, cm).selfOffsetCm as string;
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(readRaw()));
       current = parseSettings(readRaw()).settings;
     },

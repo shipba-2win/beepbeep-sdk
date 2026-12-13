@@ -249,6 +249,63 @@ try {
     settingsLog?.includes('"selfOffsetCm"') === true && settingsLog.includes("effective"),
     "the change is logged with the effective values, and the Self-offset reaches the other devices",
   );
+
+  // 9. The Self-offset survives a Chirp switch and a reload, and "Reset offset" clears it.
+  const offsetsSeen = (p: Page, n: number) =>
+    p.waitForFunction(
+      (want: number) =>
+        (document.getElementById("peers")?.textContent?.match(/"selfOffsetCm": 12/g) ?? [])
+          .length === want,
+      n,
+      { timeout: 20_000 },
+    );
+  for (const p of pages) {
+    await p.fill("#setting-selfOffsetCm", "12");
+    await p.dispatchEvent("#setting-selfOffsetCm", "change");
+  }
+  await Promise.all(pages.map((p: Page) => readyCount(p, 3)));
+  await Promise.all(pages.map((p: Page) => offsetsSeen(p, 3)));
+  const before = await codeOf(pages[0]);
+  await pages[1].selectOption("#chirp-preset", "audible");
+  await pages[1].click("#apply-chirp");
+  await Promise.all(
+    pages.map((p: Page) =>
+      p.waitForFunction(
+        (old: string) => {
+          const code = (document.getElementById("code") as HTMLInputElement).value;
+          const room = document.getElementById("room")?.textContent ?? "";
+          return (
+            code !== old && code.length === 6 && room.includes(code) && room.includes("2000-6000")
+          );
+        },
+        before,
+        { timeout: 20_000 },
+      ),
+    ),
+  );
+  await Promise.all(pages.map((p: Page) => readyCount(p, 3)));
+  await Promise.all(pages.map((p: Page) => offsetsSeen(p, 3)));
+  check(true, "after a Chirp switch every page announces 12 cm in the new Session");
+
+  await pages[2].goto(base);
+  await pages[2].waitForFunction(
+    () => (document.getElementById("code") as HTMLInputElement).value.length === 6,
+    null,
+    { timeout: 20_000 },
+  );
+  check((await pages[2].inputValue("#setting-selfOffsetCm")) === "12", "a reload keeps the offset");
+  await pages[2].click("#reset-offset"); // the panel stays open across reloads
+  await pages[0].waitForFunction(
+    () =>
+      (document.getElementById("peers")?.textContent?.match(/"selfOffsetCm": 0/g) ?? []).length >=
+      1,
+    null,
+    { timeout: 20_000 },
+  );
+  check(
+    (await pages[2].inputValue("#setting-selfOffsetCm")) === "0",
+    "Reset offset clears it and re-announces 0",
+  );
 } finally {
   await browser.close();
 }
