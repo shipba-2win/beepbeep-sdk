@@ -1,4 +1,10 @@
-import { type BeepBeepSession, createBeepBeepClient, type SessionEventName } from "@beep-beep/sdk";
+import {
+  type BeepBeepSession,
+  createBeepBeepClient,
+  type SessionEventName,
+  webAudioEngine,
+} from "@beep-beep/sdk";
+import { summarise, toWav, withRecordingTap } from "./diagnostics";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -87,12 +93,32 @@ function getClient() {
   }
   localStorage.setItem("bb.serverUrl", url);
   if (!client || clientUrl !== url) {
-    client = createBeepBeepClient({ serverUrl: url });
+    client = createBeepBeepClient({ serverUrl: url }, { audio });
     clientUrl = url;
     unlocked = false;
   }
   return client;
 }
+
+// Every Round's recording is summarised here and uploaded to the playground server
+// (playground/recordings/), so a failed Round can be replayed offline.
+let lastRecording: Blob | null = null;
+const audio = withRecordingTap(webAudioEngine, (samples, sampleRate) => {
+  if (!session || samples.length === 0) return;
+  const ready = session.peers.filter((p) => p.role === "peer" && p.status === "ready").length;
+  const summary = summarise(samples, sampleRate, session.chirp, Math.max(ready, 2));
+  log("heard", summary);
+  lastRecording = toWav(samples, sampleRate);
+  const meta = new URLSearchParams({
+    name: session.self.name,
+    peerId: session.self.id,
+    session: session.code,
+    summary: JSON.stringify(summary),
+    chirp: JSON.stringify(session.chirp),
+    ua: navigator.userAgent,
+  });
+  void fetch(`/debug/recording?${meta}`, { method: "POST", body: lastRecording }).catch(() => {});
+});
 
 function attach(s: BeepBeepSession): void {
   session = s;
@@ -168,6 +194,14 @@ buttons.calibrate.onclick = () =>
     setStatus("calibrated");
     return result;
   });
+
+$<HTMLButtonElement>("download").onclick = () => {
+  if (!lastRecording) return log("download", "no recording yet: run a Round first");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(lastRecording);
+  a.download = `beepbeep-${nameInput.value}-${Date.now()}.wav`;
+  a.click();
+};
 
 buttons.clear.onclick = () => {
   logEl.textContent = "";

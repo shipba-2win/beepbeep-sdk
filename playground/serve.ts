@@ -56,6 +56,24 @@ if (!existsSync(certPath) || !existsSync(keyPath)) {
   }
 }
 
+// The page uploads every Round's recording here so failed Rounds can be replayed offline.
+const recordingsDir = join(dir, "recordings");
+const maxRecordingBytes = 32 * 1024 * 1024;
+
+async function saveRecording(req: Request, url: URL): Promise<Response> {
+  const body = await req.arrayBuffer();
+  if (body.byteLength === 0 || body.byteLength > maxRecordingBytes) {
+    return new Response("Bad recording size", { status: 413 });
+  }
+  mkdirSync(recordingsDir, { recursive: true });
+  const name = (url.searchParams.get("name") ?? "device").replace(/[^\w-]/g, "_").slice(0, 32);
+  const base = join(recordingsDir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`);
+  await Bun.write(`${base}.wav`, body);
+  await Bun.write(`${base}.json`, JSON.stringify(Object.fromEntries(url.searchParams), null, 2));
+  console.log(`Saved recording ${base}.wav`);
+  return new Response(null, { status: 204 });
+}
+
 // Browsers block ws:// from an HTTPS page (mixed content), so the page talks to wss://<this host>/ws
 // and this server relays each connection to the plain-ws server repo dev server.
 const upstreamUrl = process.env.SERVER_URL ?? "ws://127.0.0.1:3000/ws";
@@ -78,10 +96,13 @@ const server = Bun.serve<Relay>({
   development: { hmr: false, console: true },
   routes: { "/": index },
   fetch(req, srv) {
-    if (new URL(req.url).pathname === "/ws") {
+    const url = new URL(req.url);
+    if (url.pathname === "/ws") {
       if (srv.upgrade(req, { data: { upstream: null, pending: [] } })) return;
       return new Response("Expected a WebSocket upgrade", { status: 426 });
     }
+    if (url.pathname === "/debug/recording" && req.method === "POST")
+      return saveRecording(req, url);
     return new Response("Not found", { status: 404 });
   },
   websocket: {

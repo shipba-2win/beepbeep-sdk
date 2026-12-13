@@ -6,7 +6,10 @@
     "declarationMap": false,
     "sourceMap": false,
     "noEmit": true,
-    "paths": { "@beep-beep/sdk": ["../packages/sdk/src/index.ts"] }
+    "paths": {
+      "@beep-beep/sdk": ["../packages/sdk/src/index.ts"],
+      "@beep-beep/dsp": ["../packages/dsp/src/index.ts"]
+    }
   },
   "include": ["."]
 }
