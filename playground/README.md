@@ -55,6 +55,25 @@ SERVER_URL=ws://127.0.0.1:8445/ws bun run playground
 
 Both devices use the default URL, and only the laptop needs to reach the dev server. You can still type another URL in the page, such as a `wss://` server with its own certificate. The URL is saved in the browser's local storage: if you used the page before, clear the field's saved value by setting it back to `wss://<page host>/ws`.
 
+## The automatic room
+
+The playground server keeps a "current room": the Session code and the Chirp every open page should use. The first page you open creates the Session and publishes its code; every other page joins it with its own name, with no code to type. If the Session is gone (server restarted, everyone left), the next page recreates it. Tick "follow the room" off (or press Leave) to stay out of it; Create and Join keep working by hand, and a Session made with Create becomes the room's.
+
+The room lives in memory in `serve.ts`: `GET /dev/room` (state), `POST /dev/room` (`claim`, `publish`, `switch`, `gone`, `release`) and `GET /dev/room/events` (Server-Sent Events). It is dev-only; nothing here changes the wire protocol.
+
+**Switching the Chirp.** A Chirp is fixed per Session ([ADR 0002](../docs/adr/0002-tdma-rounds-with-one-shared-chirp.md)), so the Settings panel's "Apply to room" makes the page that pressed it create a new Session with the new Chirp. Every page leaves the old Session, joins the new one and announces itself Ready again (the audio stays unlocked). Presets are audible 2-6 kHz / 50 ms and near-ultrasonic 17.5-20.5 kHz / 100 ms; custom values are checked with the protocol's `ChirpSpec`.
+
+**Settings** (collapsible, saved in the browser). Per device: Rounds per measurement, consistency tolerance and max range, max Self-offset, Self-offset, tracker settings and detection settings (`detection` in the client options; blank means the SDK default). A change is logged with the effective values. Self-offset and detection live in the client, so changing them rejoins the room with a fresh client; Calibrate fills in the solved Self-offset, which a later Session then uses.
+
+### End-to-end check
+
+`playground/e2e/room.ts` drives three headless Chrome pages with Playwright (not a dependency of this repo; it is not run in CI). Start the playground against a BeepBeep server, then:
+
+```sh
+PORT=9443 SERVER_URL=ws://127.0.0.1:8445/ws bun playground/serve.ts
+BASE=https://127.0.0.1:9443/ PLAYWRIGHT=/path/to/node_modules/playwright-core bun playground/e2e/room.ts
+```
+
 ## Diagnosing failed Rounds
 
 After every Round each device logs a `heard` event: recording length, peak and RMS level (dBFS), and where the strongest Chirps were found with their Confidence. The server aborts a Round with `low-confidence` when any Detection is below its threshold (0.5 by default), so `heard` shows which device and which Chirp was too weak. Two Chirps of about 0.9 is a clean Round; values near 0.02 mean the device heard no Chirp at all.

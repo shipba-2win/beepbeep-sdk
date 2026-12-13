@@ -1,8 +1,5 @@
 import type { RepeatedMeasureResult } from "@beep-beep/sdk";
 
-/** Rounds per Measure and Calibrate press. */
-export const REPEATS = 3;
-
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
 /** Log entry for a repeated measure: each Round's distances, then the combined ones. */
