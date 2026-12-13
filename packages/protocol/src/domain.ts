@@ -216,6 +216,15 @@ export const ErrorCode = z.enum([
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
+/** WebSocket close codes the server uses beyond the standard ones. */
+export const CLOSE_CODES = {
+  /**
+   * The seat's resume token was presented on another connection, which now holds the seat. The
+   * closed connection must not resume: two holders of one token would replace each other forever.
+   */
+  seatResumedElsewhere: 4001,
+} as const;
+
 export const HealthResponse = z.object({
   status: z.literal("ok"),
   uptimeS: z.number().min(0),

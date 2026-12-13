@@ -285,7 +285,7 @@ describe("session lifecycle: real client against the fake server", () => {
 
     fake.sendRaw(a.self.id, "this is not json");
     fake.sendRaw(a.self.id, JSON.stringify({ type: "session.state", state: { code: "nope" } }));
-    fake.sendRaw(a.self.id, JSON.stringify({ type: "no-such-message" }));
+    fake.sendRaw(a.self.id, JSON.stringify({ type: 42 }));
 
     await waitFor(() => errors.length === 3, "3 error events");
     for (const e of errors) {
@@ -299,6 +299,23 @@ describe("session lifecycle: real client against the fake server", () => {
     const b = await make().join(a.code, { name: "B" });
     await waitFor(() => a.peers.length === 2, "B joins after the bad messages");
     await b.leave();
+    await a.leave();
+  });
+
+  test("messages of an unknown type are ignored; malformed known types are still errors", async () => {
+    const a = await make().create({ name: "A" });
+    const errors: BeepBeepError[] = [];
+    a.on("error", (e) => errors.push(e));
+
+    // e.g. a newer server's peer.motion; then a malformed known type, which is still an error.
+    fake.sendRaw(a.self.id, JSON.stringify({ type: "peer.motion", peerId: "p_x", sample: {} }));
+    fake.sendRaw(a.self.id, JSON.stringify({ type: "no-such-message" }));
+    fake.sendRaw(a.self.id, JSON.stringify({ type: "pong", t: "not a number" }));
+
+    await waitFor(() => errors.length === 1, "1 error event");
+    expect(errors[0]?.code).toBe("invalid-message");
+    expect(errors[0]?.message).toContain("Invalid server message");
+    expect(a.connection).toBe("connected");
     await a.leave();
   });
 

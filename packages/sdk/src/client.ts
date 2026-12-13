@@ -1,6 +1,7 @@
 import { detectChirps, generateChirp } from "@beep-beep/dsp";
 import {
   type ChirpSpec,
+  CLOSE_CODES,
   type ClientMessageInput,
   type MessageOf,
   type Peer,
@@ -204,7 +205,7 @@ class RealSession implements BeepBeepSession {
     transport.listen({
       message: (m) => this.handle(m),
       invalid: (err) => this.fail(err),
-      close: () => this.handleClose(),
+      close: (code) => this.handleClose(code),
     });
   }
 
@@ -546,13 +547,20 @@ class RealSession implements BeepBeepSession {
   }
 
   /** The active connection closed. Reconnect if allowed, otherwise the session is over. */
-  private handleClose(): void {
+  private handleClose(code?: number): void {
     if (this.pending) {
       this.pending.reject(new BeepBeepError("internal", "Connection closed"));
       this.pending = null;
     }
     this.rejectMeasure();
     this.endActiveRound();
+    if (code === CLOSE_CODES.seatResumedElsewhere && !this.leaving) {
+      // Another connection holds this seat now; resuming would take it back and start a loop.
+      this.giveUp(
+        new BeepBeepError("resume-failed", "This seat was resumed on another connection"),
+      );
+      return;
+    }
     const policy = this.init.reconnect;
     if (this.leaving || !policy || this.connection !== "connected") {
       this.finish();

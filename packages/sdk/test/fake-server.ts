@@ -13,6 +13,7 @@ import { computeDistanceMatrix, layout } from "@beep-beep/dsp";
 import {
   type AbortReason,
   type ChirpSpec,
+  CLOSE_CODES,
   type ClientMessage,
   DEFAULT_CHIRP_SPEC,
   type ErrorCode,
@@ -86,6 +87,8 @@ export interface FakeServer {
   readonly received: readonly ClientMessage[];
   /** Send raw text to a connected Peer, bypassing validation. */
   sendRaw(peerId: PeerId, text: string): void;
+  /** The current resume token of a Peer's seat, as its client holds it. */
+  resumeTokenOf(peerId: PeerId): ResumeToken | undefined;
   /** Close a Peer's socket from the server side, as a network drop would. */
   dropConnection(peerId: PeerId): void;
   /** While false, new connections are refused (as if the network were down). Default true. */
@@ -184,7 +187,7 @@ export function startFakeServer({
     const old = sockets.get(seat.peerId);
     if (old) {
       old.data.superseded = true;
-      old.close();
+      old.close(CLOSE_CODES.seatResumedElsewhere, "session resumed on another connection");
     }
     seats.delete(token);
     const resumeToken = newToken();
@@ -458,6 +461,10 @@ export function startFakeServer({
     url: `ws://127.0.0.1:${server.port}/ws`,
     received,
     sendRaw: (peerId, text) => sockets.get(peerId)?.send(text),
+    resumeTokenOf: (peerId) => {
+      for (const [token, seat] of seats) if (seat.peerId === peerId) return token;
+      return undefined;
+    },
     dropConnection: (peerId) => sockets.get(peerId)?.close(),
     get acceptConnections() {
       return control.acceptConnections;
