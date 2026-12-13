@@ -23,14 +23,30 @@ export interface TimelineResult {
   samples: Float32Array;
   sampleRate: number;
   discontinuities: Discontinuity[];
+  /**
+   * Largest signed gap seen, in samples, between where a frame's timestamp says it starts and
+   * where it was appended (positive: later than appended), even when within the tolerance.
+   */
+  maxDeviation: number;
+}
+
+/** Default tolerance in samples (0.67 ms at 48 kHz): about half of the 64-sample, 22.9 cm step. */
+export const DEFAULT_TOLERANCE_SAMPLES = 32;
+
+export interface MicTimelineOptions {
+  /** Frames that would grow the recording past this are cut off. Default unlimited. */
+  maxSamples?: number;
+  /** Largest drift, in samples, between timestamps and appended position that is not a discontinuity. Default 32. */
+  toleranceSamples?: number;
 }
 
 /**
- * Builds a recording from frames, each placed where its timestamp says. A frame that starts
- * within half its own duration of where the previous one ended is simply appended (timestamps
- * jitter by a few samples). Any other frame is a discontinuity: after a gap the missing span stays
- * zero-filled, after an overlap the repeated span is overwritten, so later samples keep their
- * true position on the microphone clock.
+ * Builds a recording from frames, each placed where its timestamp says. The drift is how far the
+ * frame's timestamp position is from where appending it would put it, measured from the first
+ * frame, so several small jumps in one direction add up. A frame whose drift is within the
+ * tolerance is simply appended (timestamps jitter by a few samples). Any other frame is a
+ * discontinuity: after a gap the missing span stays zero-filled, after an overlap the repeated
+ * span is overwritten, so later samples keep their true position on the microphone clock.
  */
 export class MicTimeline {
   private data = new Float32Array(0);
@@ -40,12 +56,16 @@ export class MicTimeline {
   private end = 0;
   /** Number of samples in the recording (the highest position written). */
   private length = 0;
-  private expectedUs = 0;
   private started = false;
+  private maxDeviation = 0;
   private readonly found: Discontinuity[] = [];
+  private readonly maxSamples: number;
+  private readonly tolerance: number;
 
-  /** @param maxSamples Frames that would grow the recording past this are cut off. */
-  constructor(private readonly maxSamples = Number.POSITIVE_INFINITY) {}
+  constructor(options: MicTimelineOptions = {}) {
+    this.maxSamples = options.maxSamples ?? Number.POSITIVE_INFINITY;
+    this.tolerance = options.toleranceSamples ?? DEFAULT_TOLERANCE_SAMPLES;
+  }
 
   get sampleRate(): number {
     return this.rate;
@@ -61,16 +81,16 @@ export class MicTimeline {
       this.rate = frame.sampleRate;
       position = 0;
     } else {
-      const diffUs = frame.timestampUs - this.expectedUs;
-      const toleranceUs = ((n / this.rate) * 1e6) / 2;
-      if (Math.abs(diffUs) > toleranceUs) {
-        this.found.push({ atSample: this.end, samples: Math.round((diffUs * this.rate) / 1e6) });
-        position = Math.round(((frame.timestampUs - this.originUs) * this.rate) / 1e6);
+      const predicted = ((frame.timestampUs - this.originUs) * this.rate) / 1e6;
+      const drift = predicted - this.end;
+      if (Math.abs(drift) > Math.abs(this.maxDeviation)) this.maxDeviation = drift;
+      if (Math.abs(drift) > this.tolerance) {
+        this.found.push({ atSample: this.end, samples: Math.round(drift) });
+        position = Math.round(predicted);
       } else {
         position = this.end;
       }
     }
-    this.expectedUs = frame.timestampUs + (n / this.rate) * 1e6;
     const skip = Math.max(0, -position);
     const start = position + skip;
     const count = Math.min(n - skip, this.maxSamples - start);
@@ -89,6 +109,7 @@ export class MicTimeline {
       samples: this.data.slice(0, this.length),
       sampleRate: this.rate,
       discontinuities: this.found.map((d) => ({ ...d })),
+      maxDeviation: Math.round(this.maxDeviation * 100) / 100,
     };
   }
 
@@ -100,13 +121,10 @@ export class MicTimeline {
   }
 }
 
-/** Largest difference, in frames, between audio delivered and context time elapsed. */
-export const WORKLET_TOLERANCE_FRAMES = 32;
-
 /**
  * Cheap check for the worklet path, which has no microphone timestamps: compares the frames the
  * worklet delivered with the AudioContext frames that passed (`currentFrame` inside the worklet).
- * Each time they drift apart by more than the tolerance it records a discontinuity and carries on
+ * Each time they drift apart (accumulated) by more than the tolerance it records a discontinuity and carries on
  * from the new offset. It stores no audio.
  */
 export class WorkletClock {
@@ -114,7 +132,16 @@ export class WorkletClock {
   private delivered = 0;
   private skew = 0;
   private started = false;
+  private maxDev = 0;
   private readonly found: Discontinuity[] = [];
+
+  /** @param toleranceSamples Drift in frames that is not a discontinuity. Default 32. */
+  constructor(private readonly toleranceSamples = DEFAULT_TOLERANCE_SAMPLES) {}
+
+  /** Largest signed drift seen, in frames, even when within the tolerance. */
+  get maxDeviation(): number {
+    return this.maxDev;
+  }
 
   /** Frames delivered so far. */
   get length(): number {
@@ -128,7 +155,8 @@ export class WorkletClock {
       this.firstFrame = contextFrame;
     }
     const diff = contextFrame - this.firstFrame - this.delivered - this.skew;
-    if (Math.abs(diff) > WORKLET_TOLERANCE_FRAMES) {
+    if (Math.abs(diff) > Math.abs(this.maxDev)) this.maxDev = diff;
+    if (Math.abs(diff) > this.toleranceSamples) {
       this.found.push({ atSample: this.delivered, samples: diff });
       this.skew += diff;
     }

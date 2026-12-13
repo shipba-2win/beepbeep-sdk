@@ -210,7 +210,9 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAu
       if (context.state !== "running") await context.resume();
       buffer.clear();
       clock = new WorkletClock();
-      timeline = new MicTimeline(Math.ceil(maxSeconds * (recordingRate || context.sampleRate)));
+      timeline = new MicTimeline({
+        maxSamples: Math.ceil(maxSeconds * (recordingRate || context.sampleRate)),
+      });
       const firstSamples = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           onFirstChunk = null;
@@ -249,7 +251,13 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAu
         .map((d) => ({ ...d, atSample: d.atSample - dropped }))
         .filter((d) => d.atSample >= 0);
       buffer.clear();
-      return { samples, sampleRate: context.sampleRate, discontinuities, path: "worklet" };
+      return {
+        samples,
+        sampleRate: context.sampleRate,
+        discontinuities,
+        maxDeviation: clock.maxDeviation,
+        path: "worklet",
+      };
     },
 
     async playChirp(spec: ChirpSpec) {

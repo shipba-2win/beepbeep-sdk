@@ -27,13 +27,60 @@ describe("MicTimeline", () => {
     expect(Array.from(r.samples.subarray(BLOCK - 1, BLOCK + 1))).toEqual([BLOCK - 1, BLOCK]);
   });
 
-  test("timestamp jitter under half a frame is not a discontinuity", () => {
+  test("+-4 sample jitter is not a discontinuity and shows up as the largest deviation", () => {
     const t = new MicTimeline();
-    t.push(frame(0, 0));
-    t.push(frame(1, BLOCK, blockUs + 1_000_000 + blockUs * 0.4));
-    t.push(frame(2, 2 * BLOCK, 2 * blockUs + 1_000_000 + blockUs * 0.1));
+    const us = (samples: number) => (samples / RATE) * 1e6;
+    const jitter = [0, 4, -4, 3, -2, 4, -3];
+    for (const [i, j] of jitter.entries()) {
+      t.push(frame(i, i * BLOCK, 1_000_000 + i * blockUs + us(j)));
+    }
 
-    expect(t.finish().discontinuities).toEqual([]);
+    const r = t.finish();
+
+    expect(r.discontinuities).toEqual([]);
+    expect(Math.abs(r.maxDeviation)).toBeCloseTo(4, 1);
+    expect(r.samples).toHaveLength(7 * BLOCK);
+  });
+
+  test("3 jumps of 12 samples in the same direction add up and are flagged", () => {
+    const t = new MicTimeline();
+    const us = (samples: number) => (samples / RATE) * 1e6;
+    for (let i = 0; i < 8; i++) {
+      const lost = Math.min(36, 12 * Math.max(0, i - 1)); // 12, 24, 36 from frame 2 on
+      t.push(frame(i, i * BLOCK, 1_000_000 + i * blockUs + us(lost)));
+    }
+
+    const r = t.finish();
+
+    expect(r.discontinuities).toEqual([{ atSample: 4 * BLOCK, samples: 36 }]);
+  });
+
+  test("a 64-sample loss inside a run of 10 ms frames is flagged and sized", () => {
+    const t = new MicTimeline();
+    for (let i = 0; i < 6; i++) {
+      const lost = i >= 3 ? 64 : 0;
+      t.push(frame(i, i * BLOCK, 1_000_000 + i * blockUs + (lost / RATE) * 1e6));
+    }
+
+    const r = t.finish();
+
+    expect(r.discontinuities).toEqual([{ atSample: 3 * BLOCK, samples: 64 }]);
+    expect(r.maxDeviation).toBe(64);
+    expect(r.samples).toHaveLength(6 * BLOCK + 64);
+    expect(r.samples[3 * BLOCK + 64]).toBe(3 * BLOCK); // later audio sits at its true position
+  });
+
+  test("the tolerance is an option", () => {
+    const us = (samples: number) => (samples / RATE) * 1e6;
+    const run = (toleranceSamples: number) => {
+      const t = new MicTimeline({ toleranceSamples });
+      t.push(frame(0, 0));
+      t.push(frame(1, BLOCK, 1_000_000 + blockUs + us(40)));
+      return t.finish().discontinuities.length;
+    };
+
+    expect(run(32)).toBe(1);
+    expect(run(48)).toBe(0);
   });
 
   test("a dropped frame leaves a zero-filled gap and reports it", () => {
@@ -96,7 +143,7 @@ describe("MicTimeline", () => {
   });
 
   test("ignores frames past maxSamples", () => {
-    const t = new MicTimeline(BLOCK + 10);
+    const t = new MicTimeline({ maxSamples: BLOCK + 10 });
     for (let i = 0; i < 4; i++) t.push(frame(i, i * BLOCK));
 
     expect(t.finish().samples).toHaveLength(BLOCK + 10);
@@ -118,6 +165,22 @@ describe("WorkletClock", () => {
     for (let i = 11; i < 20; i++) c.push(i * 128, 128); // quantum 10 missing
 
     expect(c.discontinuities()).toEqual([{ atSample: 1280, samples: 128 }]);
+  });
+
+  test("small drifts that add up past the tolerance are reported", () => {
+    const c = new WorkletClock();
+    for (let i = 0; i < 8; i++) c.push(i * 128 + Math.min(i, 3) * 12, 128);
+
+    expect(c.discontinuities()).toEqual([{ atSample: 3 * 128, samples: 36 }]);
+    expect(c.maxDeviation).toBe(36);
+  });
+
+  test("the tolerance is an option", () => {
+    const c = new WorkletClock(8);
+    c.push(0, 128);
+    c.push(128 + 9, 128);
+
+    expect(c.discontinuities()).toEqual([{ atSample: 128, samples: 9 }]);
   });
 
   test("a difference within 32 frames is tolerated, 33 is not", () => {

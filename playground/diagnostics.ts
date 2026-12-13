@@ -23,6 +23,8 @@ export interface CaptureInfo {
   path: "track-processor" | "worklet" | "unknown";
   /** `samples` > 0: missing, < 0: repeated. */
   discontinuities: Discontinuity[];
+  /** Largest signed timestamp deviation in samples, even when under the tolerance. */
+  maxDeviation: number | null;
 }
 
 /**
@@ -51,6 +53,7 @@ export function withRecordingTap(
         onRecording(recorded.samples, recorded.sampleRate, {
           path: recorded.path ?? "unknown",
           discontinuities: recorded.discontinuities,
+          maxDeviation: recorded.maxDeviation ?? null,
         });
       } catch (err) {
         console.error("recording tap failed", err);

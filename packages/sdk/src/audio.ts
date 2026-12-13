@@ -9,6 +9,11 @@ export interface RecordedAudio {
   sampleRate: number;
   /** Where samples were found missing or repeated, in order. Empty for a clean recording. */
   discontinuities: Discontinuity[];
+  /**
+   * Largest signed deviation seen, in samples, between the capture clock and where the audio was
+   * appended, even when within the tolerance. Shows how much timestamps really jitter.
+   */
+  maxDeviation?: number;
   /** How the audio was captured, for diagnostics. */
   path?: "track-processor" | "worklet";
 }
