@@ -1,5 +1,5 @@
 export * from "@beepbeep/protocol";
-export { type AudioEngine, webAudioEngine } from "./audio";
+export type { AudioEngine } from "./audio";
 export { type BeepBeepClientDependencies, createBeepBeepClient } from "./client";
 export {
   createMockClient,
@@ -9,3 +9,8 @@ export {
 } from "./mock";
 export type { WebSocketConstructor } from "./transport";
 export * from "./types";
+export {
+  createWebAudioEngine,
+  type WebAudioEngineOptions,
+  webAudioEngine,
+} from "./web-audio-engine";

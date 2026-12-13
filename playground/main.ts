@@ -1,0 +1,158 @@
+import { type BeepBeepSession, createBeepBeepClient, type SessionEventName } from "@beepbeep/sdk";
+
+const $ = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing #${id}`);
+  return el as T;
+};
+
+const serverUrl = $<HTMLInputElement>("server-url");
+const nameInput = $<HTMLInputElement>("name");
+const codeInput = $<HTMLInputElement>("code");
+const statusEl = $("status");
+const peersEl = $("peers");
+const logEl = $("log");
+const peerSelect = $<HTMLSelectElement>("calibrate-peer");
+const calibrateCm = $<HTMLInputElement>("calibrate-cm");
+
+const buttons = {
+  create: $<HTMLButtonElement>("create"),
+  join: $<HTMLButtonElement>("join"),
+  leave: $<HTMLButtonElement>("leave"),
+  unlock: $<HTMLButtonElement>("unlock"),
+  measure: $<HTMLButtonElement>("measure"),
+  calibrate: $<HTMLButtonElement>("calibrate"),
+  clear: $<HTMLButtonElement>("clear"),
+};
+
+// The server URL is remembered per browser; default is the server repo's dev server on this host.
+const defaultUrl = `ws://${location.hostname}:3000/ws`;
+serverUrl.value = localStorage.getItem("bb.serverUrl") ?? defaultUrl;
+nameInput.value =
+  localStorage.getItem("bb.name") ?? `device-${Math.floor(Math.random() * 900 + 100)}`;
+
+let client: ReturnType<typeof createBeepBeepClient> | null = null;
+let clientUrl = "";
+let session: BeepBeepSession | null = null;
+let unlocked = false;
+
+function log(label: string, payload: unknown): void {
+  const text = payload instanceof Error ? `${payload.name}: ${payload.message}` : payload;
+  const json = JSON.stringify(text, (_k, v) => (v instanceof Error ? String(v) : v), 2);
+  logEl.textContent = `[${new Date().toISOString().slice(11, 23)}] ${label}\n${json}\n\n${logEl.textContent}`;
+}
+
+function setStatus(text: string): void {
+  statusEl.textContent = text;
+}
+
+function renderPeers(): void {
+  const peers = session?.peers ?? [];
+  peersEl.textContent = peers.length ? JSON.stringify(peers, null, 2) : "(none)";
+  peerSelect.replaceChildren(
+    ...peers
+      .filter((p) => p.id !== session?.self.id && p.role === "peer")
+      .map((p) => new Option(`${p.name} (${p.id})`, p.id)),
+  );
+}
+
+function renderButtons(): void {
+  const inSession = session !== null;
+  buttons.create.disabled = inSession;
+  buttons.join.disabled = inSession;
+  buttons.leave.disabled = !inSession;
+  buttons.measure.disabled = !inSession || !unlocked;
+  buttons.calibrate.disabled = !inSession || !unlocked;
+}
+
+function getClient() {
+  const url = serverUrl.value.trim();
+  localStorage.setItem("bb.serverUrl", url);
+  if (!client || clientUrl !== url) {
+    client = createBeepBeepClient({ serverUrl: url });
+    clientUrl = url;
+    unlocked = false;
+  }
+  return client;
+}
+
+function attach(s: BeepBeepSession): void {
+  session = s;
+  codeInput.value = s.code;
+  const events: SessionEventName[] = ["round", "aborted", "state", "error", "peers"];
+  for (const name of events) {
+    s.on(name, (payload) => {
+      if (name === "peers") renderPeers();
+      else log(name, payload);
+      if (name === "state") setStatus(`connection: ${String(payload)}`);
+    });
+  }
+  setStatus(`in session ${s.code} as ${s.self.name}`);
+  renderPeers();
+  renderButtons();
+  log("session", { code: s.code, self: s.self, chirp: s.chirp });
+}
+
+async function guarded(label: string, fn: () => Promise<unknown>): Promise<void> {
+  try {
+    const result = await fn();
+    if (result !== undefined) log(label, result);
+  } catch (err) {
+    log(`${label} failed`, err);
+    setStatus(`${label} failed`);
+  }
+}
+
+buttons.unlock.onclick = () =>
+  guarded("unlock", async () => {
+    // Must stay synchronous up to the first await so the browser sees the user gesture.
+    await getClient().unlockAudio();
+    unlocked = true;
+    renderButtons();
+    setStatus("audio unlocked");
+  });
+
+buttons.create.onclick = () =>
+  guarded("create", async () => {
+    localStorage.setItem("bb.name", nameInput.value);
+    attach(await getClient().create({ name: nameInput.value }));
+  });
+
+buttons.join.onclick = () =>
+  guarded("join", async () => {
+    localStorage.setItem("bb.name", nameInput.value);
+    attach(await getClient().join(codeInput.value.trim().toUpperCase(), { name: nameInput.value }));
+  });
+
+buttons.leave.onclick = () =>
+  guarded("leave", async () => {
+    await session?.leave();
+    session = null;
+    renderPeers();
+    renderButtons();
+    setStatus("left session");
+  });
+
+buttons.measure.onclick = () =>
+  guarded("measure", async () => {
+    setStatus("measuring...");
+    const result = await session?.measure();
+    setStatus("measured");
+    return result;
+  });
+
+buttons.calibrate.onclick = () =>
+  guarded("calibrate", async () => {
+    const peerId = peerSelect.value;
+    if (!peerId) throw new Error("no other peer to calibrate against");
+    setStatus("calibrating...");
+    const result = await session?.calibrate(peerId as never, Number(calibrateCm.value));
+    setStatus("calibrated");
+    return result;
+  });
+
+buttons.clear.onclick = () => {
+  logEl.textContent = "";
+};
+
+renderButtons();

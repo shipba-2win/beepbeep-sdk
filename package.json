@@ -12,6 +12,7 @@
     "typecheck": "tsc -b",
     "test": "bun test --pass-with-no-tests",
     "build": "bun run --filter '*' build",
+    "playground": "bun playground/serve.ts",
     "prepare": "lefthook install"
   },
   "devDependencies": {

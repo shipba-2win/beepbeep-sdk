@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BeepBeep playground</title>
+  </head>
+  <body>
+    <h1>BeepBeep playground (dev only)</h1>
+
+    <p>
+      <label>Server URL <input id="server-url" size="40" /></label>
+    </p>
+    <p>
+      <label>Name <input id="name" size="12" /></label>
+      <label>Code <input id="code" size="8" maxlength="6" /></label>
+      <button type="button" id="create">Create</button>
+      <button type="button" id="join">Join</button>
+      <button type="button" id="leave" disabled>Leave</button>
+    </p>
+    <p>
+      <button type="button" id="unlock">Unlock audio</button>
+      <button type="button" id="measure" disabled>Measure</button>
+      <button type="button" id="calibrate" disabled>Calibrate</button>
+      <label>against <select id="calibrate-peer"></select></label>
+      <label>at <input id="calibrate-cm" type="number" value="100" size="5" /> cm</label>
+    </p>
+
+    <p>Status: <span id="status">idle</span></p>
+
+    <h2>Peers</h2>
+    <pre id="peers">(none)</pre>
+
+    <h2>Events</h2>
+    <p><button type="button" id="clear">Clear</button></p>
+    <pre id="log"></pre>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
