@@ -1,3 +1,4 @@
+export type { DetectOptions } from "@beep-beep/dsp";
 export * from "@beep-beep/protocol";
 export { type AudioEngine, normalizeRecording, type RecordedAudio, type Recording } from "./audio";
 export { type BeepBeepClientDependencies, createBeepBeepClient } from "./client";
