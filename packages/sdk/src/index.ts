@@ -2,6 +2,13 @@ export * from "@beep-beep/protocol";
 export type { AudioEngine } from "./audio";
 export { type BeepBeepClientDependencies, createBeepBeepClient } from "./client";
 export {
+  createDistanceTracker,
+  type DistanceTracker,
+  type DistanceTrackerEvents,
+  type DistanceTrackerOptions,
+  type PairTrack,
+} from "./distance-tracker";
+export {
   createMockClient,
   type MockBeepBeepClient,
   type MockClientOptions,

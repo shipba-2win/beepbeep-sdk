@@ -28,6 +28,7 @@
     <p>
       <button type="button" id="unlock">Unlock audio</button>
       <button type="button" id="measure" disabled>Measure</button>
+      <label><input id="continuous" type="checkbox" /> measure continuously</label>
       <button type="button" id="calibrate" disabled>Calibrate</button>
       <label>against <select id="calibrate-peer"></select></label>
       <label>at <input id="calibrate-cm" type="number" value="100" size="5" /> cm</label>
@@ -37,6 +38,9 @@
 
     <h2>Peers</h2>
     <pre id="peers">(none)</pre>
+
+    <h2>Live distances (smoothed vs raw)</h2>
+    <pre id="tracker">(no rounds yet)</pre>
 
     <h2>Events</h2>
     <p>
