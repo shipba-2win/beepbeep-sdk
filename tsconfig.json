@@ -1,8 +1,17 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/protocol" },
-    { "path": "packages/dsp" },
-    { "path": "packages/sdk" }
+    {
+      "path": "packages/protocol"
+    },
+    {
+      "path": "packages/dsp"
+    },
+    {
+      "path": "packages/sdk"
+    },
+    {
+      "path": "packages/sdk/test"
+    }
   ]
 }

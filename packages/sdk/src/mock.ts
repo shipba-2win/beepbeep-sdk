@@ -45,6 +45,11 @@ export interface MockClientOptions {
   speedOfSound?: number;
   /** This device's Self-offset in cm. Default 0. */
   selfOffsetCm?: number;
+  /**
+   * Make `join` reject with `session-not-found` for codes this mock never created, like a real
+   * server. Default false: any well-formed code joins, so demos can hard-code one.
+   */
+  strictJoin?: boolean;
 }
 
 /** Controls for driving the mock from a demo or test. */
@@ -87,6 +92,7 @@ export function createMockClient(options: MockClientOptions = {}): MockBeepBeepC
   const rand = mulberry32(options.seed ?? Math.floor(Math.random() * 2 ** 31));
   let audioUnlocked = false;
   let session: MockSession | null = null;
+  const createdCodes = new Set<SessionCode>();
   const pendingAborts: { reason: AbortReason; peerId: PeerId | null }[] = [];
 
   const randomPosition = () => ({ x: rand() * cfg.roomCm, y: rand() * cfg.roomCm });
@@ -144,10 +150,12 @@ export function createMockClient(options: MockClientOptions = {}): MockBeepBeepC
       session?.markSelfReady();
     },
     async create({ name, chirp }: CreateSessionOptions) {
-      return open(randomCode(rand), name, "peer", chirp ?? DEFAULT_CHIRP_SPEC);
+      const code = randomCode(rand);
+      createdCodes.add(code);
+      return open(code, name, "peer", chirp ?? DEFAULT_CHIRP_SPEC);
     },
     async join(code: SessionCode, { name, role = "peer" }: JoinSessionOptions) {
-      if (!SessionCode.safeParse(code).success) {
+      if (!SessionCode.safeParse(code).success || (options.strictJoin && !createdCodes.has(code))) {
         await sleep(cfg.latencyMs * 2);
         throw new BeepBeepError("session-not-found", `No session ${code}`);
       }
@@ -312,6 +320,7 @@ class MockSession implements BeepBeepSession {
   }
 
   async leave() {
+    if (this.connection === "closed") return;
     this.abortCurrent?.({
       roundId: this.currentRoundId(),
       reason: "peer-dropped",

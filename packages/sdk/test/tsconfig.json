@@ -1,0 +1,7 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "..", "outDir": "dist", "tsBuildInfoFile": "dist/.tsbuildinfo" },
+  "include": ["."],
+  "exclude": ["dist"],
+  "references": [{ "path": ".." }, { "path": "../../protocol" }]
+}
