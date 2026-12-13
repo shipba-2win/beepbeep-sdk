@@ -1,6 +1,6 @@
 {
   "name": "@beep-beep/dsp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Pure DSP and distance math for BeepBeep acoustic ranging: chirps, matched-filter detection, distances, layout.",
   "keywords": [
     "acoustic-ranging",
