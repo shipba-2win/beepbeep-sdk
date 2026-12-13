@@ -1,6 +1,7 @@
 import { generateChirp } from "@beep-beep/dsp";
 import type { ChirpSpec } from "@beep-beep/protocol";
-import type { AudioEngine } from "./audio";
+import type { AudioEngine, RecordedAudio } from "./audio";
+import { type AudioDataLike, audioDataToFloat32, MicTimeline, WorkletClock } from "./mic-timeline";
 import { RingBuffer } from "./ring-buffer";
 import { BeepBeepError } from "./types";
 import { CAPTURE_PROCESSOR_NAME, CAPTURE_WORKLET_SOURCE } from "./worklet-source";
@@ -36,7 +37,23 @@ export interface WebAudioEngine extends AudioEngine {
   unlock(): Promise<WebAudioUnlockResult>;
 }
 
-/** Capture and playback through Web Audio. Browser only; nothing runs until `unlock()`. */
+/** The part of `MediaStreamTrackProcessor` (WebCodecs, Chrome) this engine uses. */
+interface TrackProcessorConstructor {
+  new (init: {
+    track: MediaStreamTrack;
+  }): {
+    readable: ReadableStream<AudioDataLike & { close(): void }>;
+  };
+}
+
+/**
+ * Capture and playback through Web Audio. Where `MediaStreamTrackProcessor` exists (Chrome), the
+ * microphone is read from it directly and every frame is placed by its own timestamp, so dropped
+ * samples are detected. Elsewhere it goes through an AudioWorklet, where only a coarser check is
+ * possible.
+ *
+ * Browser only; nothing runs until `unlock()`.
+ */
 export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAudioEngine {
   const maxSeconds = options.maxRecordingSeconds ?? 30;
   const startTimeoutMs = options.startTimeoutMs ?? 2000;
@@ -47,6 +64,12 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAu
   let recording = false;
   let onFirstChunk: (() => void) | null = null;
   let unlocking: Promise<WebAudioUnlockResult> | null = null;
+  /** Worklet path: compares delivered frames with context time. */
+  let clock = new WorkletClock();
+  /** Track-processor path: places frames by microphone timestamp. */
+  let timeline = new MicTimeline();
+  let usingTrackProcessor = false;
+  let recordingRate = 0;
 
   async function setUp(): Promise<WebAudioUnlockResult> {
     const g = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: unknown };
@@ -102,23 +125,66 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAu
       channelCount: 1,
       channelCountMode: "explicit",
     });
-    capture.port.onmessage = (event: MessageEvent<Float32Array>) => {
-      if (!recording) return;
-      buffer.write(event.data);
+    capture.port.onmessage = (event: MessageEvent<{ frame: number; samples: Float32Array }>) => {
+      if (!recording || usingTrackProcessor) return;
+      clock.push(event.data.frame, event.data.samples.length);
+      buffer.write(event.data.samples);
       const first = onFirstChunk;
       onFirstChunk = null;
       first?.();
     };
-    // Some browsers only pull audio through nodes that reach the destination; mute the output.
-    const mute = context.createGain();
-    mute.gain.value = 0;
-    context.createMediaStreamSource(stream).connect(capture);
-    capture.connect(mute).connect(context.destination);
-
     ctx = context;
     ring = buffer;
     node = capture;
-    return { sampleRate: context.sampleRate, micSettings: readMicSettings(stream) };
+
+    const track = stream.getAudioTracks()[0];
+    const Processor = (globalThis as { MediaStreamTrackProcessor?: TrackProcessorConstructor })
+      .MediaStreamTrackProcessor;
+    let rate = context.sampleRate;
+    if (track && Processor && startTrackReader(new Processor({ track }))) {
+      usingTrackProcessor = true;
+      // The mic's own rate, which the recording is delivered at, may differ from the context's.
+      rate = track.getSettings().sampleRate ?? rate;
+    } else {
+      // Some browsers only pull audio through nodes that reach the destination; mute the output.
+      const mute = context.createGain();
+      mute.gain.value = 0;
+      context.createMediaStreamSource(stream).connect(capture);
+      capture.connect(mute).connect(context.destination);
+    }
+    recordingRate = rate;
+    return { sampleRate: rate, micSettings: readMicSettings(stream) };
+  }
+
+  /** Read frames for as long as the page lives; they only count while recording. */
+  function startTrackReader(processor: InstanceType<TrackProcessorConstructor>): boolean {
+    let reader: ReadableStreamDefaultReader<AudioDataLike & { close(): void }>;
+    try {
+      reader = processor.readable.getReader();
+    } catch {
+      return false;
+    }
+    void (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        try {
+          if (recording) {
+            timeline.push({
+              timestampUs: value.timestamp,
+              sampleRate: value.sampleRate,
+              samples: audioDataToFloat32(value),
+            });
+            const first = onFirstChunk;
+            onFirstChunk = null;
+            first?.();
+          }
+        } finally {
+          value.close();
+        }
+      }
+    })().catch(() => {});
+    return true;
   }
 
   function ready(): { ctx: AudioContext; ring: RingBuffer; node: AudioWorkletNode } {
@@ -143,6 +209,8 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAu
       const { ctx: context, ring: buffer, node: capture } = ready();
       if (context.state !== "running") await context.resume();
       buffer.clear();
+      clock = new WorkletClock();
+      timeline = new MicTimeline(Math.ceil(maxSeconds * (recordingRate || context.sampleRate)));
       const firstSamples = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           onFirstChunk = null;
@@ -164,14 +232,24 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAu
       }
     },
 
-    async stopRecording() {
-      const { ring: buffer, node: capture } = ready();
+    async stopRecording(): Promise<RecordedAudio> {
+      const { ctx: context, ring: buffer, node: capture } = ready();
       capture.port.postMessage({ active: false });
       recording = false;
       onFirstChunk = null;
+      if (usingTrackProcessor) {
+        const result = timeline.finish();
+        return { ...result, path: "track-processor" };
+      }
       const samples = buffer.read();
+      // The ring keeps only the newest samples; positions are relative to what is returned.
+      const dropped = clock.length - samples.length;
+      const discontinuities = clock
+        .discontinuities()
+        .map((d) => ({ ...d, atSample: d.atSample - dropped }))
+        .filter((d) => d.atSample >= 0);
       buffer.clear();
-      return samples;
+      return { samples, sampleRate: context.sampleRate, discontinuities, path: "worklet" };
     },
 
     async playChirp(spec: ChirpSpec) {

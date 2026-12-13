@@ -15,8 +15,9 @@ import {
   type SessionCode,
   type SessionState,
 } from "@beep-beep/protocol";
-import type { AudioEngine } from "./audio";
+import { type AudioEngine, normalizeRecording } from "./audio";
 import { Emitter } from "./emitter";
+import type { Discontinuity } from "./mic-timeline";
 import { type ReconnectPolicy, reconnectDelayMs, resolveReconnect } from "./reconnect";
 import { type MeasureOptions, measureRepeated, type RepeatedMeasureResult } from "./repeat";
 import { Transport, type WebSocketConstructor } from "./transport";
@@ -476,10 +477,14 @@ class RealSession implements BeepBeepSession {
     order: readonly PeerId[];
     slotMs: number;
   }): Promise<void> {
-    const sampleRate = this.sampleRate as number;
-    const recording = await this.init.audio.stopRecording();
+    const recorded = normalizeRecording(
+      await this.init.audio.stopRecording(),
+      this.sampleRate as number,
+    );
     if (this.active?.roundId !== round.roundId) return;
     this.active = null;
+    // Detection and the Report use the recording's own rate, which can differ from the context's.
+    const { samples: recording, sampleRate } = recorded;
     const template = generateChirp(this.chirp, sampleRate);
     // Slots are time-ordered, so the i-th Chirp heard is the i-th Emitter's.
     // Chirps are a Slot apart, so anything within half a Slot of a stronger peak is its echo.
@@ -491,6 +496,25 @@ class RealSession implements BeepBeepSession {
         ? []
         : [{ emitterId, sampleIndex: hit.sampleIndex, confidence: hit.confidence }];
     });
+    // Samples lost or repeated between the first and last Chirp corrupt the Interval, so those
+    // Detections can't be trusted: zero Confidence makes the server abort the Round, naming us.
+    const broken = discontinuitiesBetweenChirps(
+      recorded.discontinuities,
+      detections.map((d) => d.sampleIndex),
+    );
+    if (broken.length > 0) {
+      this.transport.send({
+        type: "round.report",
+        roundId: round.roundId,
+        sampleRate,
+        detections: detections.map((d) => ({ ...d, confidence: 0 })),
+      });
+      this.events.emit(
+        "error",
+        new BeepBeepError("internal", describeDiscontinuities(broken, sampleRate)),
+      );
+      return;
+    }
     this.transport.send({ type: "round.report", roundId: round.roundId, sampleRate, detections });
   }
 
@@ -612,4 +636,23 @@ class RealSession implements BeepBeepSession {
     this.connection = state;
     this.events.emit("state", state);
   }
+}
+
+/** Discontinuities that lie between the first and the last detected Chirp (inclusive). */
+function discontinuitiesBetweenChirps(
+  discontinuities: readonly Discontinuity[],
+  sampleIndexes: readonly number[],
+): Discontinuity[] {
+  if (sampleIndexes.length < 2) return [];
+  const first = Math.min(...sampleIndexes);
+  const last = Math.max(...sampleIndexes);
+  return discontinuities.filter((d) => d.atSample >= first && d.atSample <= last);
+}
+
+function describeDiscontinuities(found: readonly Discontinuity[], sampleRate: number): string {
+  const parts = found.map((d) => {
+    const what = d.samples > 0 ? `${d.samples} samples missing` : `${-d.samples} samples repeated`;
+    return `${what} at sample ${d.atSample} (${(d.atSample / sampleRate).toFixed(3)} s)`;
+  });
+  return `The recording is not continuous between the first and last Chirp: ${parts.join("; ")}. Reported with zero confidence.`;
 }
