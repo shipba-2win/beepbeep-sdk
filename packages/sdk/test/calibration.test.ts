@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   BeepBeepError,
   type BeepBeepSession,
+  CalibrationError,
   createBeepBeepClient,
   type PeerRole,
   type RoundResult,
@@ -177,5 +178,43 @@ describe("calibration of the Self-offset", () => {
     );
 
     expect(error).toMatchObject({ code: "forbidden" });
+  });
+
+  test("a known distance the devices aren't at is rejected, not stored (real case: 40 cm told 100)", async () => {
+    // On real devices a pair measured ~40 cm while calibrated as 100 cm, which solved a 119 cm
+    // Self-offset; the next calibrations then chased it. No device has such an offset.
+    const a = await join("A", { position: { x: 0, y: 0 } });
+    const b = await join("B", { position: { x: 40, y: 0 } }, { code: a.session.code });
+
+    const error = await a.session.calibrate(b.session.self.id, 100).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(CalibrationError);
+    expect(error).toBeInstanceOf(BeepBeepError);
+    const e = error as CalibrationError;
+    expect(e.solvedCm).toBeGreaterThan(100);
+    expect(Math.abs(e.measuredCm - 40)).toBeLessThan(TOLERANCE_CM);
+    expect(e.message).toContain("100 cm apart");
+    expect(a.session.self.selfOffsetCm).toBe(0);
+    const after = await a.session.measure();
+    expect(Math.abs(pair(after, a.session.self.id, b.session.self.id) - 40)).toBeLessThan(
+      TOLERANCE_CM,
+    );
+  });
+
+  test("a negative solved Self-offset is rejected, and maxSelfOffsetCm widens the limit", async () => {
+    const a = await join("A", { position: { x: 0, y: 0 } });
+    const b = await join("B", { position: { x: 100, y: 0 } }, { code: a.session.code });
+
+    const tooFar = await a.session.calibrate(b.session.self.id, 60).catch((e: unknown) => e);
+    expect(tooFar).toBeInstanceOf(CalibrationError);
+    expect((tooFar as CalibrationError).solvedCm).toBeLessThan(0);
+    expect(a.session.self.selfOffsetCm).toBe(0);
+
+    const tooClose = await a.session.calibrate(b.session.self.id, 130).catch((e: unknown) => e);
+    expect(tooClose).toBeInstanceOf(CalibrationError);
+    const { selfOffsetCm } = await a.session.calibrate(b.session.self.id, 130, {
+      maxSelfOffsetCm: 80,
+    });
+    expect(Math.abs(selfOffsetCm - 60)).toBeLessThan(TOLERANCE_CM * 2);
   });
 });

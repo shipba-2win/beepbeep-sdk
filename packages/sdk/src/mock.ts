@@ -22,8 +22,11 @@ import {
   type BeepBeepClient,
   BeepBeepError,
   type BeepBeepSession,
+  type CalibrateOptions,
+  CalibrationError,
   type ConnectionState,
   type CreateSessionOptions,
+  DEFAULT_MAX_SELF_OFFSET_CM,
   type JoinSessionOptions,
   RoundAbortedError,
   type SessionEvents,
@@ -311,7 +314,7 @@ class MockSession implements BeepBeepSession {
     });
   }
 
-  async calibrate(peerId: PeerId, knownDistanceCm: number, options: MeasureOptions = {}) {
+  async calibrate(peerId: PeerId, knownDistanceCm: number, options: CalibrateOptions = {}) {
     if (this.selfPeer.role !== "peer")
       throw new BeepBeepError("forbidden", "Observers can't calibrate");
     if (peerId === this.selfPeer.id || !this.members.some((p) => p.id === peerId)) {
@@ -326,7 +329,11 @@ class MockSession implements BeepBeepSession {
     if (!pair) throw new BeepBeepError("peer-not-found", `Peer ${peerId} wasn't in the Round`);
     if (pair.cm === null) throw new BeepBeepError("internal", "The Rounds disagree on this pair");
     // D = base + (offSelf + offPeer) / 2, so moving D by Δ needs offSelf to move by 2Δ.
-    const selfOffsetCm = Math.max(0, this.selfPeer.selfOffsetCm + 2 * (knownDistanceCm - pair.cm));
+    const selfOffsetCm = this.selfPeer.selfOffsetCm + 2 * (knownDistanceCm - pair.cm);
+    const max = options.maxSelfOffsetCm ?? DEFAULT_MAX_SELF_OFFSET_CM;
+    if (!(selfOffsetCm >= 0 && selfOffsetCm <= max)) {
+      throw new CalibrationError(selfOffsetCm, pair.cm, knownDistanceCm, max);
+    }
     this.updateSelf({ selfOffsetCm: round1(selfOffsetCm) });
     return { selfOffsetCm: this.selfPeer.selfOffsetCm };
   }

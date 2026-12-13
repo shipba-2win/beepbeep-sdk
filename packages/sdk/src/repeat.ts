@@ -1,7 +1,10 @@
 import {
   type CombinedPairDistance,
   type CombineOptions,
+  type ConsistencyOptions,
   combineDistances,
+  findInconsistentPairs,
+  type InconsistentPair,
   layout,
 } from "@beep-beep/dsp";
 import type { PairDistance, RoundResult } from "@beep-beep/protocol";
@@ -18,6 +21,11 @@ export interface MeasureOptions extends CombineOptions {
    * out, the call rejects with the last abort.
    */
   maxRetries?: number;
+  /**
+   * Drop Pair Distances that can't be right before combining: beyond `maxRangeCm`, or the
+   * longest side of an impossible triangle (3+ Peers). `false` keeps every distance. Default on.
+   */
+  consistency?: ConsistencyOptions | false;
 }
 
 /**
@@ -33,6 +41,8 @@ export interface RepeatedMeasureResult extends RoundResult {
   rounds: RoundResult[];
   /** Aborted Rounds that were skipped. */
   retries: number;
+  /** Per completed Round (same order as `rounds`), the Pair Distances dropped as inconsistent. */
+  inconsistent: InconsistentPair[][];
 }
 
 export interface RepeatedMeasureHooks {
@@ -84,15 +94,27 @@ export async function measureRepeated(
     }
   }
   const last = rounds[rounds.length - 1] as RoundResult;
-  const pairs = combineDistances(
-    rounds.map((r) => r.distances),
-    {
-      ...(options.toleranceCm === undefined ? {} : { toleranceCm: options.toleranceCm }),
-      ...(options.minAgreeing === undefined ? {} : { minAgreeing: options.minAgreeing }),
-    },
+  const inconsistent = rounds.map((r) =>
+    options.consistency === false ? [] : findInconsistentPairs(r.distances, options.consistency),
   );
+  const kept = rounds.map((r, i) => {
+    const bad = inconsistent[i] as InconsistentPair[];
+    return r.distances.filter((d) => !bad.some((f) => f.a === d.a && f.b === d.b));
+  });
+  const pairs = combineDistances(kept, {
+    ...(options.toleranceCm === undefined ? {} : { toleranceCm: options.toleranceCm }),
+    ...(options.minAgreeing === undefined ? {} : { minAgreeing: options.minAgreeing }),
+  });
   const distances: PairDistance[] = pairs.flatMap((p) =>
     p.cm === null ? [] : [{ a: p.a, b: p.b, cm: p.cm, confidence: p.confidence }],
   );
-  return { ...last, distances, layout: layout(last.order, distances), pairs, rounds, retries };
+  return {
+    ...last,
+    distances,
+    layout: layout(last.order, distances),
+    pairs,
+    rounds,
+    retries,
+    inconsistent,
+  };
 }
