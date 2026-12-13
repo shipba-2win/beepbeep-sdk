@@ -1,3 +1,4 @@
+import type { DetectOptions } from "@beep-beep/dsp";
 import type {
   ChirpSpec,
   ErrorCode,
@@ -50,6 +51,11 @@ export interface BeepBeepClientOptions {
    * are given the same table.
    */
   pairBiasCm?: Record<string, number>;
+  /**
+   * Chirp detection settings, merged over the client's defaults. The default `minSeparation` is
+   * half a Slot (an echo of one Chirp can't be taken for the next); setting it here replaces that.
+   */
+  detection?: Partial<DetectOptions>;
 }
 
 export interface CreateSessionOptions {

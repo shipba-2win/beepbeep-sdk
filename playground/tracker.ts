@@ -1,8 +1,17 @@
-import { createDistanceTracker, type PairTrack, type RoundResult } from "@beep-beep/sdk";
+import {
+  createDistanceTracker,
+  type DistanceTrackerOptions,
+  type PairTrack,
+  type RoundResult,
+} from "@beep-beep/sdk";
 
 /** Live distances: the tracker's smoothed value next to the latest raw one, per pair. */
-export function createTrackerView(table: HTMLElement, names: () => ReadonlyMap<string, string>) {
-  const tracker = createDistanceTracker({ staleAfterMs: 15_000 });
+export function createTrackerView(
+  table: HTMLElement,
+  names: () => ReadonlyMap<string, string>,
+  options: DistanceTrackerOptions = { staleAfterMs: 15_000 },
+) {
+  let tracker = createDistanceTracker(options);
   const render = (): void => {
     const label = (id: string) => names().get(id) ?? id;
     const rows = tracker
@@ -23,6 +32,11 @@ export function createTrackerView(table: HTMLElement, names: () => ReadonlyMap<s
   return {
     add(round: RoundResult): void {
       tracker.update(round);
+      render();
+    },
+    /** Use new tracker settings. The tracker starts over: its history was filtered with the old ones. */
+    configure(next: DistanceTrackerOptions): void {
+      tracker = createDistanceTracker(next);
       render();
     },
     reset(): void {

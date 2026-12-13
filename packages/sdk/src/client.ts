@@ -1,4 +1,4 @@
-import { detectChirps, generateChirp } from "@beep-beep/dsp";
+import { type DetectOptions, detectChirps, generateChirp } from "@beep-beep/dsp";
 import {
   type ChirpSpec,
   type ClientMessageInput,
@@ -90,6 +90,7 @@ export function createBeepBeepClient(
         selfOffsetCm,
         pairBias,
         speedOfSound: options.speedOfSound,
+        detection: options.detection,
         audio,
         reconnect,
         connect: () => Transport.open(options.serverUrl, WS),
@@ -172,6 +173,7 @@ interface RealSessionInit {
   /** Mutable table shared with the client that created the Session. */
   pairBias: PairBiasTable;
   speedOfSound: number | undefined;
+  detection: Partial<DetectOptions> | undefined;
   audio: AudioEngine;
   /** null when reconnecting is off. */
   reconnect: ReconnectPolicy | null;
@@ -545,7 +547,10 @@ class RealSession implements BeepBeepSession {
     // Slots are time-ordered, so the i-th Chirp heard is the i-th Emitter's.
     // Chirps are a Slot apart, so anything within half a Slot of a stronger peak is its echo.
     const minSeparation = Math.max(template.length, Math.floor((round.slotMs / 2000) * sampleRate));
-    const hits = detectChirps(recording, template, round.order.length, { minSeparation });
+    const hits = detectChirps(recording, template, round.order.length, {
+      minSeparation,
+      ...this.init.detection,
+    });
     const detections = hits.flatMap((hit, i) => {
       const emitterId = round.order[i];
       return emitterId === undefined
