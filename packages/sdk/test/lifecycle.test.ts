@@ -196,8 +196,14 @@ for (const [label, makeWorld] of [
 
 describe("session lifecycle: real client against the fake server", () => {
   let fake: FakeServer;
-  const make = (opts: { serverUrl?: string } = {}) =>
-    createBeepBeepClient({ serverUrl: opts.serverUrl ?? fake.url }, { audio: fakeAudio });
+  const make = (opts: { serverUrl?: string; reconnect?: false } = {}) =>
+    createBeepBeepClient(
+      {
+        serverUrl: opts.serverUrl ?? fake.url,
+        ...(opts.reconnect === undefined ? {} : { reconnect: opts.reconnect }),
+      },
+      { audio: fakeAudio },
+    );
 
   beforeEach(() => {
     fake = startFakeServer();
@@ -245,7 +251,7 @@ describe("session lifecycle: real client against the fake server", () => {
   test("leaving and disconnecting update everyone's peers", async () => {
     const a = await make().create({ name: "A" });
     const b = await make().join(a.code, { name: "B" });
-    const c = await make().join(a.code, { name: "C" });
+    const c = await make({ reconnect: false }).join(a.code, { name: "C" });
     await waitFor(() => [a, b, c].every((s) => s.peers.length === 3), "3 members");
 
     await b.leave();
@@ -262,8 +268,8 @@ describe("session lifecycle: real client against the fake server", () => {
     await a.leave();
   });
 
-  test("an unexpected disconnect sets connection to closed and emits state", async () => {
-    const a = await make().create({ name: "A" });
+  test("with reconnect off, an unexpected disconnect sets connection to closed and emits state", async () => {
+    const a = await make({ reconnect: false }).create({ name: "A" });
     const states: ConnectionState[] = [];
     a.on("state", (s) => states.push(s));
     fake.dropConnection(a.self.id);
@@ -356,9 +362,9 @@ describe("session lifecycle: real client against the fake server", () => {
     expect(error).toBeInstanceOf(BeepBeepError);
   });
 
-  test("measure and calibrate are not implemented yet and reject typed", async () => {
+  test("measure rejects with the server's error when the Round can't start", async () => {
     const a = await make().create({ name: "A" });
-    await expect(a.measure()).rejects.toBeInstanceOf(BeepBeepError);
+    await expect(a.measure()).rejects.toMatchObject({ code: "not-enough-peers" });
     await a.leave();
   });
 });

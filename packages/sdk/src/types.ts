@@ -13,6 +13,22 @@ import type {
 /** State of the client's connection to the server. */
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "closed";
 
+/**
+ * How the client reconnects after the connection drops. The wait before attempt `n` is
+ * `initialDelayMs * factor^(n-1)`, capped at `maxDelayMs`. The client never assumes how long the
+ * server holds a seat: it keeps trying until the server refuses to resume or `maxAttempts` run out.
+ */
+export interface ReconnectOptions {
+  /** Attempts per drop before giving up and closing. Default 10. 0 turns reconnecting off. */
+  maxAttempts?: number;
+  /** Wait before the first attempt, in ms. Default 500. */
+  initialDelayMs?: number;
+  /** Upper bound for the wait between attempts, in ms. Default 5000. */
+  maxDelayMs?: number;
+  /** Multiplier applied to the wait after each failed attempt. Default 2. */
+  factor?: number;
+}
+
 export interface BeepBeepClientOptions {
   /** WebSocket URL of the server, e.g. `wss://beepbeep.example.com/ws`. */
   serverUrl: string;
@@ -20,6 +36,8 @@ export interface BeepBeepClientOptions {
   selfOffsetCm?: number;
   /** Speed of sound in m/s. Default 343 (about 20 °C). */
   speedOfSound?: number;
+  /** Reconnect and resume after a drop. `false` closes the session on the first drop. */
+  reconnect?: false | ReconnectOptions;
 }
 
 export interface CreateSessionOptions {
@@ -39,7 +57,10 @@ export interface JoinSessionOptions {
 export interface SessionEvents {
   /** The member list changed (join, leave, ready, disconnect). */
   peers: readonly Peer[];
-  /** Connection to the server changed. */
+  /**
+   * Connection to the server changed. After a drop: `reconnecting`, then `connected` once the seat
+   * is resumed, or `closed` (after an `error` event) if it can't be.
+   */
   state: ConnectionState;
   /** A Round started, moved phase, or finished (`idle`). */
   roundPhase: RoundPhase | "idle";

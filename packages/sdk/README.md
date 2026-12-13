@@ -87,3 +87,17 @@ fixtures.clientMessages; // one example of every client -> server message
 
 - `GET /health` → `HealthResponse` `{ status, uptimeS, sessions, peers, protocolVersion }`
 - `WS /ws`: JSON messages, see `ClientMessage` / `ServerMessage` in `@beepbeep/protocol`. Flow: `hello` → `welcome`, then `session.create` or `session.join` → `session.state` broadcasts; Rounds run `round.start` → `round.emit` (to each Emitter) → `round.stop` → `round.result` or `round.aborted`.
+
+## Reconnect and resume (real client)
+
+If the WebSocket drops, `createBeepBeepClient` reconnects with exponential backoff and resumes the same seat by sending `hello {resumeToken}`. `session.on("state", ...)` goes `reconnecting`, then `connected`; the Peer id and Session are unchanged. If the server refuses to resume (`resume-failed`), or attempts run out, the session emits an `error` event and `state` goes `closed`. A running `measure()` rejects when its own connection drops, and with `RoundAbortedError` (`peer-dropped`) when another member drops.
+
+```ts
+createBeepBeepClient({
+  serverUrl,
+  reconnect: { initialDelayMs: 500, maxDelayMs: 5000, factor: 2, maxAttempts: 10 }, // these are the defaults
+  // reconnect: false, // close on the first drop instead
+});
+```
+
+The SDK doesn't know how long the server holds a seat. It keeps retrying until the server answers `resume-failed` or `maxAttempts` is reached, so raise `maxAttempts` if your server's grace period is long.
