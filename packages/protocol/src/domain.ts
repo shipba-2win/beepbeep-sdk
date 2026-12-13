@@ -132,6 +132,24 @@ export const PairDistance = z.object({
 });
 export type PairDistance = z.infer<typeof PairDistance>;
 
+/**
+ * Why the server left a pair out of a Round's `distances`.
+ * - `low-confidence`: a Detection the pair needs (either Peer's of the other's Chirp, or either
+ *   Peer's of its own) is below the server's Confidence threshold.
+ * - `missing-detection`: a Detection the pair needs is absent from a Report.
+ * - `inconsistent`: the server's own consistency check rejected the pair's distance as impossible.
+ */
+export const DropReason = z.enum(["low-confidence", "missing-detection", "inconsistent"]);
+export type DropReason = z.infer<typeof DropReason>;
+
+/** A pair of Peers the server left out of a Round's `distances` instead of aborting the Round. */
+export const DroppedPair = z.object({
+  a: PeerId,
+  b: PeerId,
+  reason: DropReason,
+});
+export type DroppedPair = z.infer<typeof DroppedPair>;
+
 /** Where one Peer sits in a Round's Layout, in cm. */
 export const Position = z.object({
   peerId: PeerId,
@@ -148,12 +166,25 @@ export const RoundResult = z.object({
   roundId: RoundId,
   /** Emitters in Slot order. */
   order: z.array(PeerId).min(2),
-  /** Distance Matrix: one entry per unordered pair of Peers in `order`. */
+  /** Distance Matrix: one entry per unordered pair of Peers in `order`, minus `dropped` pairs. */
   distances: z.array(PairDistance),
   /**
-   * Layout: one Position per Peer in `order`, derived from `distances`, or null with fewer than
-   * 3 Peers. Relative frame: `order[0]` at (0, 0), `order[1]` on the +x axis, and the first
-   * Peer off that axis has y > 0. It says nothing about the room's absolute orientation.
+   * Pairs the server left out of `distances` instead of aborting the Round. Absent (or empty)
+   * when every pair is in `distances`, and always absent from servers that predate it.
+   *
+   * Rule: a pair is dropped when either Peer's Detection of the other's Chirp, or either Peer's
+   * Detection of its own Chirp, is below the Confidence threshold or missing. The Round aborts
+   * (`low-confidence` / `detection-count`) only when no pair remains. A Peer none of whose pairs
+   * remain still appears in `order` and `reports`.
+   */
+  dropped: z.array(DroppedPair).optional(),
+  /**
+   * Layout: one Position per Peer that appears in at least one pair of `distances`, in `order`
+   * order, or null when fewer than 3 Peers do (always the case with 2 Peers). Without `dropped`
+   * pairs this is every Peer in `order`. A Peer none of whose pairs remain gets no Position.
+   * Relative frame: the first positioned Peer (`order[0]` when nothing is dropped) at (0, 0), the
+   * next on the +x axis, and the first Peer off that axis has y > 0. It says nothing about the
+   * room's absolute orientation.
    */
   layout: z.array(Position).nullable(),
   /** Raw Reports the distances were computed from (for monitoring/debugging). */

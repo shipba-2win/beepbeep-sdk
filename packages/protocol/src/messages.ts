@@ -56,8 +56,16 @@ export const PeerReadyMessage = msg("peer.ready", {
   selfOffsetCm: Peer.shape.selfOffsetCm,
 });
 
-/** Ask the server to run a Round now. */
-export const RoundRequestMessage = msg("round.request", {});
+/**
+ * Ask the server to run a Round now.
+ *
+ * `peers` limits the Round to a subset of the Session's Ready Peers (the requester need not be
+ * in it); absent means every Ready Peer. The server answers `not-enough-peers` when the subset
+ * has fewer than 2 distinct Peers or lists a Peer that isn't Ready, and `peer-not-found` when it
+ * lists an id that isn't a Peer of this Session (unknown, or an Observer). `round.start.order`
+ * and `round.result.order` then contain exactly the distinct listed Peers.
+ */
+export const RoundRequestMessage = msg("round.request", { peers: z.array(PeerId).optional() });
 
 /** The Peer has started recording for this Round. */
 export const RoundArmedMessage = msg("round.armed", { roundId: RoundId });

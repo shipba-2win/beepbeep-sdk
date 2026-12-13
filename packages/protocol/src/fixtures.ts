@@ -108,6 +108,32 @@ export const roundResult: RoundResult = {
   completedAt: 1_765_000_000_000,
 };
 
+/**
+ * The same Round when the iPhone's microphone can't hear the others (their Detections in its
+ * Report are noise): the server drops the two pairs involving the iPhone and keeps laptop-pixel.
+ * Fewer than 3 Peers are connected by the remaining pair, so there is no layout.
+ */
+export const roundResultPartial: RoundResult = {
+  ...roundResult,
+  roundId: "r_0003",
+  distances: [{ a: "p_laptop", b: "p_pixel", cm: 120.0, confidence: 0.97 }],
+  dropped: [
+    { a: "p_laptop", b: "p_iphone", reason: "low-confidence" },
+    { a: "p_pixel", b: "p_iphone", reason: "low-confidence" },
+  ],
+  layout: null,
+  reports: roundResult.reports.map((report) =>
+    report.peerId === "p_iphone"
+      ? {
+          ...report,
+          detections: report.detections.map((d) =>
+            d.emitterId === "p_iphone" ? d : { ...d, confidence: 0.08 },
+          ),
+        }
+      : report,
+  ),
+};
+
 export const roundAborted: RoundAborted = {
   roundId: "r_0002",
   reason: "low-confidence",
@@ -131,6 +157,7 @@ export const clientMessages = {
   joinObserver: { type: "session.join", code: "K7PX2M", name: "Monitor", role: "observer" },
   ready: { type: "peer.ready", sampleRate: 48_000, selfOffsetCm: 0 },
   request: { type: "round.request" },
+  requestSubset: { type: "round.request", peers: ["p_laptop", "p_pixel"] },
   armed: { type: "round.armed", roundId: "r_0001" },
   report: {
     type: "round.report",
@@ -160,6 +187,7 @@ export const serverMessages = {
   emit: { type: "round.emit", roundId: "r_0001" },
   stop: { type: "round.stop", roundId: "r_0001" },
   result: { type: "round.result", result: roundResult },
+  resultPartial: { type: "round.result", result: roundResultPartial },
   aborted: { type: "round.aborted", ...roundAborted },
   error: {
     type: "error",

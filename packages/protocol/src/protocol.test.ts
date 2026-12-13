@@ -19,6 +19,7 @@ describe("fixtures", () => {
     expect(SessionState.parse(fixtures.sessionState)).toEqual(fixtures.sessionState);
     expect(SessionState.parse(fixtures.sessionStateDuringRound)).toBeTruthy();
     expect(RoundResult.parse(fixtures.roundResult)).toEqual(fixtures.roundResult);
+    expect(RoundResult.parse(fixtures.roundResultPartial)).toEqual(fixtures.roundResultPartial);
     expect(RoundAborted.parse(fixtures.roundAborted)).toEqual(fixtures.roundAborted);
     expect(HealthResponse.parse(fixtures.health)).toEqual(fixtures.health);
   });
@@ -56,6 +57,65 @@ describe("fixtures", () => {
     };
     for (const { a, b, cm } of distances) {
       expect(Math.hypot(at(a).x - at(b).x, at(a).y - at(b).y)).toBeCloseTo(cm, 0);
+    }
+  });
+});
+
+describe("Round subsets and partial results", () => {
+  test("round.request parses without peers (every Ready Peer) and with a subset", () => {
+    expect(parseClientMessage({ type: "round.request" })).toEqual({
+      ok: true,
+      message: { type: "round.request" },
+    });
+    expect(parseClientMessage({ type: "round.request", peers: ["p_a", "p_b"] })).toEqual({
+      ok: true,
+      message: { type: "round.request", peers: ["p_a", "p_b"] },
+    });
+  });
+
+  test("round.request rejects a peers list that isn't an array of ids", () => {
+    expect(parseClientMessage({ type: "round.request", peers: "p_a" }).ok).toBe(false);
+    expect(parseClientMessage({ type: "round.request", peers: [1, 2] }).ok).toBe(false);
+  });
+
+  test("a round.result from an older server (no `dropped`) still parses, unchanged", () => {
+    const { dropped: _, ...old } = fixtures.roundResultPartial;
+    const legacy = {
+      type: "round.result",
+      result: { ...old, distances: fixtures.roundResult.distances },
+    };
+    const parsed = parseServerMessage(legacy);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok && parsed.message.type === "round.result") {
+      expect("dropped" in parsed.message.result).toBe(false);
+    }
+    expect(RoundResult.parse(fixtures.roundResult)).not.toHaveProperty("dropped");
+  });
+
+  test("dropped pairs carry one of three reasons", () => {
+    const withReason = (reason: string) =>
+      RoundResult.safeParse({
+        ...fixtures.roundResultPartial,
+        dropped: [{ a: "p_laptop", b: "p_iphone", reason }],
+      }).success;
+    expect(withReason("low-confidence")).toBe(true);
+    expect(withReason("missing-detection")).toBe(true);
+    expect(withReason("inconsistent")).toBe(true);
+    expect(withReason("deaf")).toBe(false);
+    expect(
+      RoundResult.safeParse({
+        ...fixtures.roundResultPartial,
+        dropped: [{ a: "p_laptop", b: "p_iphone" }],
+      }).success,
+    ).toBe(false);
+  });
+
+  test("the partial fixture is partial: dropped pairs are absent from distances", () => {
+    const { distances, dropped } = fixtures.roundResultPartial;
+    for (const d of dropped ?? []) {
+      expect(distances.some((x) => [x.a, x.b].sort().join() === [d.a, d.b].sort().join())).toBe(
+        false,
+      );
     }
   });
 });
