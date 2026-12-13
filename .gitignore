@@ -6,3 +6,6 @@ dist/
 !.env.example
 .DS_Store
 coverage/
+
+# playground dev certificates (never commit private keys)
+playground/certs/

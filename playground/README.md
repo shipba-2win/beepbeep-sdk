@@ -1,0 +1,85 @@
+# Playground (dev only)
+
+Unstyled page for testing the real Web Audio engine on real devices. It is not part of any published package and is never imported by one. It connects to whatever server URL you give it, such as the dev server of the server repo ([ADR 0006](../docs/adr/0006-server-lives-in-a-separate-repo.md)).
+
+## Run it
+
+```sh
+bun install
+bun run playground
+```
+
+This serves the page over HTTPS on `0.0.0.0:8443` and prints the URLs, for example:
+
+```
+Playground: https://localhost:8443
+On your network: https://192.168.1.20:8443
+```
+
+Set `PORT` to change the port. Browsers only allow microphone access on HTTPS (or `localhost`), so a phone needs the HTTPS URL.
+
+### Certificate
+
+On first start the script runs `openssl` to create a self-signed certificate in `playground/certs/` (gitignored, never commit it). It lists `localhost`, `127.0.0.1` and your current LAN IPs as names. If your LAN IP changes, delete `playground/certs/` and restart.
+
+A browser will warn about a self-signed certificate. On the phone, tap Advanced, then Proceed. For a trusted certificate without the warning, use [mkcert](https://github.com/FiloSottile/mkcert):
+
+```sh
+mkcert -install
+mkdir -p playground/certs
+mkcert -cert-file playground/certs/dev.crt -key-file playground/certs/dev.key localhost 127.0.0.1 192.168.1.20
+```
+
+(mkcert's root CA must also be installed on the phone for the warning to go away.) To use certificate files elsewhere, set `TLS_CERT` and `TLS_KEY`.
+
+## Test with a laptop and an Android phone
+
+1. Start the dev server from the server repo on the laptop. It must listen on all interfaces so the phone can reach it.
+2. Connect the laptop and the phone to the same Wi-Fi.
+3. On the laptop run `bun run playground`. Open `https://localhost:8443` in desktop Chrome.
+4. On the phone open the "On your network" URL in Chrome and accept the certificate warning.
+5. In both pages set the server URL (see below).
+6. On the laptop: enter a name, press Create, then Unlock audio and allow the microphone. Read the code from the Peers output or the code field.
+7. On the phone: enter a name and the code, press Join, then Unlock audio and allow the microphone.
+8. Press Measure on either device. The `round` event shows the Distance Matrix as JSON.
+
+Unlock audio must be pressed on each device, from a tap, before Measure. A device only becomes a Ready Peer after that.
+
+### Server URL and the mixed-content caveat
+
+The page is served over HTTPS, and browsers block insecure `ws://` connections from an HTTPS page (mixed content). `ws://localhost` is allowed, but `ws://192.168.x.x` from the phone is not. The default URL is `ws://<page host>:3000/ws`, which works on the laptop only. For the phone you need a `wss://` server URL, either:
+
+- run the server repo's dev server with TLS, using the same certificate files (`playground/certs/dev.crt` and `dev.key`), and set the URL to `wss://192.168.1.20:<port>/ws`; or
+- put a TLS proxy in front of it.
+
+With a self-signed certificate, the phone must also trust the server's certificate: open `https://192.168.1.20:<port>/` once in the phone's browser and accept the warning, or the WebSocket connection fails without a clear error. The URL is saved in the browser's local storage.
+
+## Manual test notes
+
+Setup: quiet room, laptop and phone speakers and microphones facing each other, placed 1 m apart (measured speaker to microphone as best you can), phone volume at about 70%.
+
+Acceptance criteria of [#8](https://github.com/shipba-2win/beepbeep-sdk/issues/8):
+
+- [ ] Desktop Chrome laptop and Android Chrome phone measure a 1 m distance within ±5 cm after calibration, in a quiet room.
+  - Place the devices 1 m apart, press Calibrate on each device with the other as the peer and 100 cm, then Measure at 1 m. Repeat at 0.5 m and 2 m and note the results.
+- [ ] Works when the two devices have different sample rates.
+  - Compare `sampleRate` in the Peers output. Typically 48000 on the laptop and 44100 or 48000 on the phone. Note the actual values.
+- [ ] The playground is not part of any published package. (`playground/` is outside `packages/`; check it stays out of every `files` and `exports`.)
+- [ ] Notes on iOS Safari (below).
+
+Also check:
+
+- [ ] Peers list updates when a device joins, becomes ready or leaves.
+- [ ] `aborted` shows a reason when a device is muted or leaves mid-Round.
+- [ ] Both devices receive the `round` event, whoever pressed Measure.
+- [ ] Repeat 10 Measures at 1 m and record the spread.
+
+Results:
+
+| Date | Devices | Sample rates | Distance | Measured | Notes |
+| ---- | ------- | ------------ | -------- | -------- | ----- |
+|      |         |              |          |          |       |
+
+### iOS Safari notes
+
+_To fill in: iOS and Safari version, whether the microphone prompt and Unlock audio worked, whether AudioWorklet loaded, sample rate, whether the Chirp was heard and detected, what failed._

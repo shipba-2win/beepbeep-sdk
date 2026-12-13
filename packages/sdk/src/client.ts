@@ -15,7 +15,7 @@ import {
   type SessionCode,
   type SessionState,
 } from "@beepbeep/protocol";
-import { type AudioEngine, webAudioEngine } from "./audio";
+import type { AudioEngine } from "./audio";
 import { Emitter } from "./emitter";
 import { type ReconnectPolicy, reconnectDelayMs, resolveReconnect } from "./reconnect";
 import { Transport, type WebSocketConstructor } from "./transport";
@@ -30,6 +30,7 @@ import {
   RoundAbortedError,
   type SessionEvents,
 } from "./types";
+import { webAudioEngine } from "./web-audio-engine";
 
 /** How long `calibrate()` waits for the server to confirm the new Self-offset. */
 const ANNOUNCE_TIMEOUT_MS = 3000;
