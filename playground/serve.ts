@@ -56,16 +56,56 @@ if (!existsSync(certPath) || !existsSync(keyPath)) {
   }
 }
 
-const server = Bun.serve({
+// Browsers block ws:// from an HTTPS page (mixed content), so the page talks to wss://<this host>/ws
+// and this server relays each connection to the plain-ws server repo dev server.
+const upstreamUrl = process.env.SERVER_URL ?? "ws://127.0.0.1:3000/ws";
+
+type Relay = { upstream: WebSocket | null; pending: (string | Buffer)[] };
+
+// Only 1000 and 3000-4999 may be sent in a close frame; anything else becomes 1011.
+const closeCode = (code: number): number =>
+  code === 1000 || (code >= 3000 && code <= 4999) ? code : 1011;
+
+const server = Bun.serve<Relay>({
   hostname: "0.0.0.0",
   port,
   tls: { cert: Bun.file(certPath), key: Bun.file(keyPath) },
-  development: true,
+  // No HMR: its own websocket fails over the LAN and floods the console with errors.
+  development: { hmr: false, console: true },
   routes: { "/": index },
-  fetch() {
+  fetch(req, srv) {
+    if (new URL(req.url).pathname === "/ws") {
+      if (srv.upgrade(req, { data: { upstream: null, pending: [] } })) return;
+      return new Response("Expected a WebSocket upgrade", { status: 426 });
+    }
     return new Response("Not found", { status: 404 });
+  },
+  websocket: {
+    open(ws) {
+      const upstream = new WebSocket(upstreamUrl);
+      ws.data.upstream = upstream;
+      upstream.onopen = () => {
+        for (const msg of ws.data.pending) upstream.send(msg);
+        ws.data.pending = [];
+      };
+      upstream.onmessage = (e) => ws.send(e.data as string);
+      upstream.onclose = (e) => ws.close(closeCode(e.code), e.reason);
+      upstream.onerror = () => {
+        console.error(`Relay: cannot reach ${upstreamUrl}`);
+        ws.close(1011, "server unreachable");
+      };
+    },
+    message(ws, msg) {
+      const upstream = ws.data.upstream;
+      if (upstream?.readyState === WebSocket.OPEN) upstream.send(msg);
+      else ws.data.pending.push(msg);
+    },
+    close(ws) {
+      ws.data.upstream?.close();
+    },
   },
 });
 
 console.log(`Playground: https://localhost:${server.port}`);
 for (const a of lanAddresses) console.log(`On your network: https://${a}:${server.port}`);
+console.log(`Relaying wss://<host>:${server.port}/ws to ${upstreamUrl} (set SERVER_URL to change)`);

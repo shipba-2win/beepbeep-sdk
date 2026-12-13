@@ -34,11 +34,11 @@ mkcert -cert-file playground/certs/dev.crt -key-file playground/certs/dev.key lo
 
 ## Test with a laptop and an Android phone
 
-1. Start the dev server from the server repo on the laptop. It must listen on all interfaces so the phone can reach it.
+1. Start the dev server from the server repo on the laptop. Only the laptop connects to it (through the playground's relay), so it can listen on localhost.
 2. Connect the laptop and the phone to the same Wi-Fi.
-3. On the laptop run `bun run playground`. Open `https://localhost:8443` in desktop Chrome.
+3. On the laptop run `SERVER_URL=ws://127.0.0.1:<dev server port>/ws bun run playground`. Open `https://localhost:8443` in desktop Chrome.
 4. On the phone open the "On your network" URL in Chrome and accept the certificate warning.
-5. In both pages set the server URL (see below).
+5. In both pages keep the default server URL, `wss://<page host>/ws` (see below).
 6. On the laptop: enter a name, press Create, then Unlock audio and allow the microphone. Read the code from the Peers output or the code field.
 7. On the phone: enter a name and the code, press Join, then Unlock audio and allow the microphone.
 8. Press Measure on either device. The `round` event shows the Distance Matrix as JSON.
@@ -47,12 +47,13 @@ Unlock audio must be pressed on each device, from a tap, before Measure. A devic
 
 ### Server URL and the mixed-content caveat
 
-The page is served over HTTPS, and browsers block insecure `ws://` connections from an HTTPS page (mixed content). `ws://localhost` is allowed, but `ws://192.168.x.x` from the phone is not. The default URL is `ws://<page host>:3000/ws`, which works on the laptop only. For the phone you need a `wss://` server URL, either:
+The page is served over HTTPS, and browsers block insecure `ws://` connections from an HTTPS page (mixed content); Firefox reports this only as "can't establish a connection". So the playground server relays WebSockets: the page connects to `wss://<page host>/ws` (the default URL) and the playground forwards each connection to the server repo's dev server over plain `ws://`. Tell it where that server is with `SERVER_URL` (default `ws://127.0.0.1:3000/ws`):
 
-- run the server repo's dev server with TLS, using the same certificate files (`playground/certs/dev.crt` and `dev.key`), and set the URL to `wss://192.168.1.20:<port>/ws`; or
-- put a TLS proxy in front of it.
+```sh
+SERVER_URL=ws://127.0.0.1:8445/ws bun run playground
+```
 
-With a self-signed certificate, the phone must also trust the server's certificate: open `https://192.168.1.20:<port>/` once in the phone's browser and accept the warning, or the WebSocket connection fails without a clear error. The URL is saved in the browser's local storage.
+Both devices use the default URL, and only the laptop needs to reach the dev server. You can still type another URL in the page, such as a `wss://` server with its own certificate. The URL is saved in the browser's local storage: if you used the page before, clear the field's saved value by setting it back to `wss://<page host>/ws`.
 
 ## Manual test notes
 
