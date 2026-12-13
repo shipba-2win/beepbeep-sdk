@@ -5,13 +5,21 @@ import * as sdk from "../src/index";
 
 const pkgDir = resolve(import.meta.dir, "..");
 const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as {
-  exports: Record<string, string>;
+  exports: Record<string, unknown>;
   files?: string[];
 };
 
 describe("the fake server is not reachable from the package", () => {
-  test("package.json exposes only the src entry point", () => {
-    expect(pkg.exports).toEqual({ ".": "./src/index.ts" });
+  test("package.json exposes only the built entry point (and package.json)", () => {
+    expect(pkg.exports).toEqual({
+      ".": {
+        "beepbeep-source": "./src/index.ts",
+        types: "./dist/index.d.ts",
+        import: "./dist/index.js",
+      },
+      "./package.json": "./package.json",
+    });
+    expect(pkg.files).toEqual(["dist", "!dist/.tsbuildinfo", "README.md", "LICENSE"]);
   });
 
   test("the public exports contain no fake server", () => {
@@ -24,6 +32,7 @@ describe("the fake server is not reachable from the package", () => {
     const result = await Bun.build({
       entrypoints: [join(pkgDir, "src/index.ts")],
       target: "browser",
+      conditions: ["beepbeep-source"],
       metafile: true,
     });
     expect(result.success).toBe(true);

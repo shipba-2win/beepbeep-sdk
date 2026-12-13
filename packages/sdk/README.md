@@ -1,24 +1,19 @@
-# @beepbeep/sdk
+# @beep-beep/sdk
 
 Browser client for BeepBeep acoustic ranging. Terms (Session, Peer, Round, Chirp, ...) are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
 
-> Status: the public interface, all types, and the mock client are final for the first iteration. The real client (`createBeepBeepClient`) is in progress (#13, #14). Build against the mock now; switching is a one-line change.
-
-## Install (until it's published)
+## Install
 
 ```sh
-# in this repo
-cd packages/sdk && bun link
-# in your demo app
-bun link @beepbeep/sdk
+npm install @beep-beep/sdk   # or: bun add @beep-beep/sdk
 ```
 
-The package ships TypeScript source; Vite and Bun bundle it directly.
+The package is ESM with type declarations. It depends on `@beep-beep/protocol` and `@beep-beep/dsp`, which install with it.
 
 ## Use the mock
 
 ```ts
-import { createMockClient, type BeepBeepClient } from "@beepbeep/sdk";
+import { createMockClient, type BeepBeepClient } from "@beep-beep/sdk";
 
 const client: BeepBeepClient = createMockClient({ otherPeers: 2 });
 // later: const client = createBeepBeepClient({ serverUrl: "wss://.../ws" });
@@ -72,10 +67,10 @@ Errors are `BeepBeepError` (with `code`: `busy`, `not-enough-peers`, `forbidden`
 
 ## Types and fixtures
 
-Everything from `@beepbeep/protocol` is re-exported: zod schemas and types (`Peer`, `ChirpSpec`, `RoundResult`, `PairDistance`, `Position`, `Report`, `Detection`, `SessionState`, every wire message), `DEFAULT_CHIRP_SPEC`, `NEAR_ULTRASONIC_CHIRP_SPEC`, `ENDPOINTS`, and `fixtures`:
+Everything from `@beep-beep/protocol` is re-exported: zod schemas and types (`Peer`, `ChirpSpec`, `RoundResult`, `PairDistance`, `Position`, `Report`, `Detection`, `SessionState`, every wire message), `DEFAULT_CHIRP_SPEC`, `NEAR_ULTRASONIC_CHIRP_SPEC`, `ENDPOINTS`, and `fixtures`:
 
 ```ts
-import { fixtures } from "@beepbeep/sdk";
+import { fixtures } from "@beep-beep/sdk";
 fixtures.sessionState; // 3 Peers + 1 Observer
 fixtures.roundResult; // consistent 3-Peer Round (reports + distances + layout)
 fixtures.roundAborted;
@@ -86,7 +81,7 @@ fixtures.clientMessages; // one example of every client -> server message
 ## Server endpoints
 
 - `GET /health` → `HealthResponse` `{ status, uptimeS, sessions, peers, protocolVersion }`
-- `WS /ws`: JSON messages, see `ClientMessage` / `ServerMessage` in `@beepbeep/protocol`. Flow: `hello` → `welcome`, then `session.create` or `session.join` → `session.state` broadcasts; Rounds run `round.start` → `round.emit` (to each Emitter) → `round.stop` → `round.result` or `round.aborted`.
+- `WS /ws`: JSON messages, see `ClientMessage` / `ServerMessage` in `@beep-beep/protocol`. Flow: `hello` → `welcome`, then `session.create` or `session.join` → `session.state` broadcasts; Rounds run `round.start` → `round.emit` (to each Emitter) → `round.stop` → `round.result` or `round.aborted`.
 
 ## Reconnect and resume (real client)
 

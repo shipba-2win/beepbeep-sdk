@@ -1,6 +1,6 @@
 # Detect chirps on the client, compute distances on the server
 
-Each Peer runs chirp detection on its own recording and sends only a Report (sample indices, confidence, sample rate) over the WebSocket; the server turns the Reports of a Round into the Distance Matrix using the pure math in `@beepbeep/dsp`. This keeps messages tiny and keeps audio on the device, as in the original BeepBeep design, while giving one source of truth that Observers can watch.
+Each Peer runs chirp detection on its own recording and sends only a Report (sample indices, confidence, sample rate) over the WebSocket; the server turns the Reports of a Round into the Distance Matrix using the pure math in `@beep-beep/dsp`. This keeps messages tiny and keeps audio on the device, as in the original BeepBeep design, while giving one source of truth that Observers can watch.
 
 ## Considered Options
 

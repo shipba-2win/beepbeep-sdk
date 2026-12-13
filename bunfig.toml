@@ -1,2 +1,5 @@
+[serve.static]
+plugins = ["./scripts/workspace-source-plugin.ts"]
+
 [test]
 pathIgnorePatterns = ["**/dist/**", "**/node_modules/**"]

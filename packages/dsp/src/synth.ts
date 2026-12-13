@@ -1,4 +1,4 @@
-import type { ChirpSpec } from "@beepbeep/protocol";
+import type { ChirpSpec } from "@beep-beep/protocol";
 import { chirpLength, chirpSample } from "./chirp";
 
 export interface SynthChirp {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { PairDistance, Position } from "@beepbeep/protocol";
+import type { PairDistance, Position } from "@beep-beep/protocol";
 import { layout } from "./layout";
 
 type Pt = { x: number; y: number };

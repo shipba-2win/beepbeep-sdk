@@ -3,7 +3,7 @@ import {
   encodeMessage,
   parseServerMessage,
   type ServerMessage,
-} from "@beepbeep/protocol";
+} from "@beep-beep/protocol";
 import { BeepBeepError } from "./types";
 
 /** The part of the WebSocket constructor the transport needs; lets callers inject another one. */

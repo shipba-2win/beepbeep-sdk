@@ -10,10 +10,12 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc -b",
-    "test": "bun test --pass-with-no-tests",
-    "build": "bun run --filter '*' build",
+    "test": "bun test --conditions=beepbeep-source --pass-with-no-tests",
+    "build": "tsc -b && bun run --filter '*' build",
     "playground": "bun playground/serve.ts",
-    "prepare": "lefthook install"
+    "prepare": "lefthook install",
+    "check:pack": "bun run scripts/check-pack.ts",
+    "check:install": "bun run scripts/verify-install.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

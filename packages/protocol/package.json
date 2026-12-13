@@ -1,13 +1,46 @@
 {
-  "name": "@beepbeep/protocol",
-  "version": "0.0.0",
-  "private": true,
+  "name": "@beep-beep/protocol",
+  "version": "0.1.0",
+  "description": "Wire protocol (zod schemas, types, fixtures) for BeepBeep acoustic ranging.",
+  "keywords": [
+    "acoustic-ranging",
+    "beepbeep",
+    "chirp",
+    "web-audio"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shipba-2win/beepbeep-sdk.git",
+    "directory": "packages/protocol"
+  },
+  "homepage": "https://github.com/shipba-2win/beepbeep-sdk#readme",
+  "bugs": {
+    "url": "https://github.com/shipba-2win/beepbeep-sdk/issues"
+  },
   "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "beepbeep-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/.tsbuildinfo",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b && bun build src/index.ts --outdir dist --target browser --format esm --packages external"
   },
   "dependencies": {
     "zod": "^4.6.7"

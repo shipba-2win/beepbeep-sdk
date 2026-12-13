@@ -1,6 +1,6 @@
 # Server computes the Layout in a frame fixed by the Order
 
-Every `round.result` with 3 or more Peers carries a Layout: one Position (x, y in cm) per Peer. The server computes it from the Distance Matrix by calling the pure solver in `@beepbeep/dsp` (classical MDS, refined by Confidence-weighted least squares), the same way it computes distances (ADR 0001). Distances alone can't fix rotation, translation or mirroring, so the frame is a convention: `order[0]` at (0, 0), `order[1]` on the +x axis, and the first Peer off that axis at y > 0. With 2 Peers `layout` is null.
+Every `round.result` with 3 or more Peers carries a Layout: one Position (x, y in cm) per Peer. The server computes it from the Distance Matrix by calling the pure solver in `@beep-beep/dsp` (classical MDS, refined by Confidence-weighted least squares), the same way it computes distances (ADR 0001). Distances alone can't fix rotation, translation or mirroring, so the frame is a convention: `order[0]` at (0, 0), `order[1]` on the +x axis, and the first Peer off that axis at y > 0. With 2 Peers `layout` is null.
 
 ## Considered Options
 

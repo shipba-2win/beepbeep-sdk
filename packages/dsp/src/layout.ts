@@ -1,4 +1,4 @@
-import type { PairDistance, PeerId, Position } from "@beepbeep/protocol";
+import type { PairDistance, PeerId, Position } from "@beep-beep/protocol";
 
 /** Below this |y| (cm) a Peer counts as lying on the +x axis when choosing the mirror side. */
 const AXIS_EPS_CM = 1e-6;

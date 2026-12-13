@@ -1,5 +1,5 @@
-import { synthesizeRecording } from "@beepbeep/dsp";
-import type { ChirpSpec } from "@beepbeep/protocol";
+import { synthesizeRecording } from "@beep-beep/dsp";
+import type { ChirpSpec } from "@beep-beep/protocol";
 import type { AudioEngine } from "../src/index";
 
 export interface SimulatedDeviceOptions {

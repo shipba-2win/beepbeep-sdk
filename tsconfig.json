@@ -11,6 +11,15 @@
       "path": "packages/sdk"
     },
     {
+      "path": "packages/protocol/tsconfig.test.json"
+    },
+    {
+      "path": "packages/dsp/tsconfig.test.json"
+    },
+    {
+      "path": "packages/sdk/tsconfig.test.json"
+    },
+    {
       "path": "packages/sdk/test"
     }
   ]

@@ -9,7 +9,7 @@
  * `round.aborted`, `busy` and `not-enough-peers` (see "Rounds"); the real rules belong to the
  * server repo.
  */
-import { computeDistanceMatrix, layout } from "@beepbeep/dsp";
+import { computeDistanceMatrix, layout } from "@beep-beep/dsp";
 import {
   type AbortReason,
   type ChirpSpec,
@@ -29,7 +29,7 @@ import {
   SESSION_CODE_LENGTH,
   type ServerMessage,
   type SessionCode,
-} from "@beepbeep/protocol";
+} from "@beep-beep/protocol";
 import type { Server, ServerWebSocket } from "bun";
 
 interface Connection {
