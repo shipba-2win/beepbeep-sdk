@@ -86,12 +86,17 @@ export type ChirpSpec = z.infer<typeof ChirpSpec>;
 /** Audible, robust default from the BeepBeep paper. */
 export const DEFAULT_CHIRP_SPEC: ChirpSpec = { f0Hz: 2000, f1Hz: 6000, durationMs: 50, fadeMs: 5 };
 
-/** Near-ultrasonic alternative; quieter but weaker on some phone speakers/mics. */
+/**
+ * Near-ultrasonic alternative: inaudible to most adults (children may hear it), and works on most
+ * phones from 2020 on. Some laptop speakers and mics roll off above ~18 kHz, so keep
+ * DEFAULT_CHIRP_SPEC as the fallback. It stays below 22.05 kHz, the limit at 44.1 kHz; the
+ * 100 ms length makes up for weaker high-frequency output, and 10 ms fades avoid audible clicks.
+ */
 export const NEAR_ULTRASONIC_CHIRP_SPEC: ChirpSpec = {
-  f0Hz: 15_000,
-  f1Hz: 20_000,
-  durationMs: 50,
-  fadeMs: 5,
+  f0Hz: 17_500,
+  f1Hz: 20_500,
+  durationMs: 100,
+  fadeMs: 10,
 };
 
 // ---------------------------------------------------------------------------

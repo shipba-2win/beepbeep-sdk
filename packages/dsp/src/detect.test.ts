@@ -6,11 +6,12 @@ import {
 } from "@beep-beep/protocol";
 import { chirpLength, generateChirp } from "./chirp";
 import { detectChirps } from "./detect";
+import { synthesizeRoomRecording } from "./room";
 import { synthesizeRecording } from "./synth";
 
 const SPECS: [string, ChirpSpec][] = [
   ["2-6 kHz / 50 ms", DEFAULT_CHIRP_SPEC],
-  ["15-20 kHz / 50 ms", NEAR_ULTRASONIC_CHIRP_SPEC],
+  ["17.5-20.5 kHz / 100 ms", NEAR_ULTRASONIC_CHIRP_SPEC],
 ];
 const RATES = [44_100, 48_000];
 
@@ -194,5 +195,76 @@ describe("detectChirps", () => {
       expect(hits).toHaveLength(3);
     }
     expect(Math.min(...runs)).toBeLessThan(100);
+  });
+
+  describe("in a reverberant room", () => {
+    // A 2-Peer Round as one Peer hears it: its own Chirp loud, the other Peer's 30 dB quieter
+    // one Slot later, both with echoes (as much echo energy as direct sound) and low-frequency
+    // background noise like talking. The plain normalised correlation scored these ~0.2-0.4,
+    // under the server's 0.5 threshold, so real Rounds aborted with low-confidence.
+    const rate = 48_000;
+    const slot = Math.floor(0.25 * rate);
+    for (const [name, spec] of SPECS) {
+      test(`finds both Chirps confidently at the direct sound: ${name}`, () => {
+        const template = generateChirp(spec, rate);
+        for (const seed of [1, 2, 3, 4, 5]) {
+          const own = 4_800 + seed * 37.3;
+          const far = own + 24_000 + 140 + seed * 11.7;
+          const recording = synthesizeRoomRecording({
+            spec,
+            sampleRate: rate,
+            length: Math.ceil(1.1 * rate),
+            chirps: [
+              { delaySamples: own, gain: 0.8 },
+              { delaySamples: far, gain: 0.025 },
+            ],
+            drrDb: -3,
+            noiseStd: 0.002,
+            lowNoiseStd: 0.05,
+            seed,
+          });
+          const hits = detectChirps(recording, template, 2, { minSeparation: slot });
+          expect(hits).toHaveLength(2);
+          expect(Math.abs((hits[0]?.sampleIndex ?? 0) - own)).toBeLessThan(3);
+          expect(Math.abs((hits[1]?.sampleIndex ?? 0) - far)).toBeLessThan(3);
+          for (const hit of hits) expect(hit.confidence).toBeGreaterThan(0.9);
+        }
+      });
+
+      test(`a missing Chirp scores low even next to a loud one: ${name}`, () => {
+        const template = generateChirp(spec, rate);
+        for (const seed of [1, 2, 3, 4, 5, 6]) {
+          const recording = synthesizeRoomRecording({
+            spec,
+            sampleRate: rate,
+            length: Math.ceil(1.1 * rate),
+            chirps: [{ delaySamples: 4_800, gain: 0.8 }],
+            drrDb: 0,
+            noiseStd: 0.005,
+            lowNoiseStd: 0.1,
+            seed,
+          });
+          const hits = detectChirps(recording, template, 2, { minSeparation: slot });
+          expect(Math.min(...hits.map((h) => h.confidence))).toBeLessThan(0.3);
+        }
+      });
+    }
+
+    test("reports the direct sound when an echo is louder", () => {
+      const spec = DEFAULT_CHIRP_SPEC;
+      const template = generateChirp(spec, rate);
+      const recording = synthesizeRecording({
+        spec,
+        sampleRate: rate,
+        length: rate,
+        chirps: [
+          { delaySamples: 10_000.4, gain: 0.6 },
+          { delaySamples: 10_000.4 + 150, gain: 1 },
+        ],
+        noiseStd: 0.002,
+      });
+      const [hit] = detectChirps(recording, template, 1);
+      expect(Math.abs((hit?.sampleIndex ?? 0) - 10_000.4)).toBeLessThan(0.5);
+    });
   });
 });

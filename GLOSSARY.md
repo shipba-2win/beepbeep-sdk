@@ -48,7 +48,7 @@ The position (in samples of the recording **Peer**'s own recording) at which a g
 _Avoid_: Peak, hit, arrival
 
 **Confidence**:
-How clearly a **Detection** stands out from the rest of the recording; low Confidence aborts the **Round**.
+How clearly a **Detection** stands out from the noise around it, from 0 (what noise alone produces) to 1 (a clear **Chirp**); low Confidence aborts the **Round**. See ADR 0008.
 
 **Report**:
 The set of **Detections** one **Peer** produced for a **Round**, together with that Peer's sample rate.

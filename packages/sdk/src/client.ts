@@ -167,7 +167,12 @@ class RealSession implements BeepBeepSession {
   private selfOffset: number;
   private sampleRate: number | null = null;
   /** The Round this Peer is recording for, if any. */
-  private active: { roundId: RoundId; order: readonly PeerId[]; recording: boolean } | null = null;
+  private active: {
+    roundId: RoundId;
+    order: readonly PeerId[];
+    slotMs: number;
+    recording: boolean;
+  } | null = null;
   private transport: Transport;
   private resumeToken: ResumeToken;
   private readonly selfId: PeerId;
@@ -412,7 +417,12 @@ class RealSession implements BeepBeepSession {
     if (message.type === "round.start") {
       if (this.self.role !== "peer" || this.sampleRate === null) return;
       this.endActiveRound();
-      const round = { roundId: message.roundId, order: message.order, recording: false };
+      const round = {
+        roundId: message.roundId,
+        order: message.order,
+        slotMs: message.slotMs,
+        recording: false,
+      };
       this.active = round;
       run(
         audio.startRecording().then(() => {
@@ -434,14 +444,20 @@ class RealSession implements BeepBeepSession {
   }
 
   /** Stop recording, find one Chirp per Emitter and send the Report. */
-  private async report(round: { roundId: RoundId; order: readonly PeerId[] }): Promise<void> {
+  private async report(round: {
+    roundId: RoundId;
+    order: readonly PeerId[];
+    slotMs: number;
+  }): Promise<void> {
     const sampleRate = this.sampleRate as number;
     const recording = await this.init.audio.stopRecording();
     if (this.active?.roundId !== round.roundId) return;
     this.active = null;
     const template = generateChirp(this.chirp, sampleRate);
     // Slots are time-ordered, so the i-th Chirp heard is the i-th Emitter's.
-    const hits = detectChirps(recording, template, round.order.length);
+    // Chirps are a Slot apart, so anything within half a Slot of a stronger peak is its echo.
+    const minSeparation = Math.max(template.length, Math.floor((round.slotMs / 2000) * sampleRate));
+    const hits = detectChirps(recording, template, round.order.length, { minSeparation });
     const detections = hits.flatMap((hit, i) => {
       const emitterId = round.order[i];
       return emitterId === undefined
