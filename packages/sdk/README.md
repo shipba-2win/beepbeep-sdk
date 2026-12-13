@@ -101,7 +101,9 @@ fixtures.clientMessages; // one example of every client -> server message
 
 ## Reconnect and resume (real client)
 
-If the WebSocket drops, `createBeepBeepClient` reconnects with exponential backoff and resumes the same seat by sending `hello {resumeToken}`. `session.on("state", ...)` goes `reconnecting`, then `connected`; the Peer id and Session are unchanged. If the server refuses to resume (`resume-failed`), or attempts run out, the session emits an `error` event and `state` goes `closed`. A running `measure()` rejects when its own connection drops, and with `RoundAbortedError` (`peer-dropped`) when another member drops.
+If the WebSocket drops, `createBeepBeepClient` reconnects with exponential backoff and resumes the same seat by sending `hello {resumeToken}`. `session.on("state", ...)` goes `reconnecting`, then `connected`; the Peer id and Session are unchanged. If the server refuses to resume (`resume-failed`), or attempts run out, the session emits an `error` event and `state` goes `closed`. If the server closes the socket with `CLOSE_CODES.seatResumedElsewhere` (4001), another connection has resumed this seat, so the client doesn't reconnect: it emits a `resume-failed` error and goes `closed`. A running `measure()` rejects when its own connection drops, and with `RoundAbortedError` (`peer-dropped`) when another member drops.
+
+Server messages of a type the client doesn't know (additions from a newer server) are ignored. A malformed message of a known type is still an `invalid-message` error.
 
 ```ts
 createBeepBeepClient({

@@ -149,6 +149,39 @@ describe("reconnect and resume against the fake server", () => {
     expect(states).toEqual(["reconnecting", "connected"]);
   });
 
+  test("closed with 4001 (seat resumed on another connection): no reconnect, error and closed", async () => {
+    const a = await device(FAST, "A");
+    const b = await device(FAST, "B", a.code);
+    const states = record(b);
+    const errors: BeepBeepError[] = [];
+    b.on("error", (e) => errors.push(e));
+    const token = fake.resumeTokenOf(b.self.id);
+    expect(token).toBeDefined();
+    const hellosBefore = fake.received.filter((m) => m.type === "hello").length;
+
+    // Someone else presents B's token: the server hands them the seat and closes B with 4001.
+    const other = new WebSocket(fake.url);
+    const welcomed = new Promise<{ resumed: boolean }>((resolve) => {
+      other.onmessage = (event) => {
+        const message = JSON.parse(String(event.data));
+        if (message.type === "welcome") resolve(message);
+      };
+    });
+    await new Promise((resolve) => {
+      other.onopen = resolve;
+    });
+    other.send(JSON.stringify({ type: "hello", v: 1, resumeToken: token }));
+    expect((await welcomed).resumed).toBe(true);
+    await waitFor(() => b.connection === "closed", "B closed");
+    // Give a wrongly scheduled reconnect (20 ms) time to happen.
+    await new Promise((r) => setTimeout(r, 150));
+
+    expect(states).toEqual(["closed"]);
+    expect(errors.map((e) => e.code)).toEqual(["resume-failed"]);
+    expect(fake.received.filter((m) => m.type === "hello")).toHaveLength(hellosBefore + 1);
+    other.close();
+  });
+
   test("gives up with an error after maxAttempts", async () => {
     const a = await device({ initialDelayMs: 10, maxAttempts: 3 }, "A");
     const errors: BeepBeepError[] = [];

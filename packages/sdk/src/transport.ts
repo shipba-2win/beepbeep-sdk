@@ -2,7 +2,7 @@ import {
   type ClientMessageInput,
   encodeMessage,
   parseServerMessage,
-  type ServerMessage,
+  ServerMessage,
 } from "@beep-beep/protocol";
 import { BeepBeepError } from "./types";
 
@@ -12,11 +12,19 @@ export type WebSocketConstructor = new (url: string) => WebSocket;
 export interface TransportListener {
   /** A message that passed protocol validation. */
   message(message: ServerMessage): void;
-  /** An inbound message that failed validation. The connection stays open. */
+  /** An inbound message of a known type that failed validation. The connection stays open. */
   invalid(error: BeepBeepError): void;
-  /** The socket closed, for any reason. Called at most once. */
-  close(): void;
+  /**
+   * The socket closed, for any reason. Called at most once. `code` is the WebSocket close code,
+   * or undefined when this side closed it.
+   */
+  close(code?: number): void;
 }
+
+/** Every `type` this client can parse. Newer servers may send others (opt-in additions). */
+const KNOWN_TYPES: ReadonlySet<string> = new Set(
+  ServerMessage.options.map((option) => option.shape.type.value),
+);
 
 /**
  * One WebSocket connection speaking the protocol. Every inbound message is validated with the
@@ -29,7 +37,7 @@ export class Transport {
 
   private constructor(private readonly ws: WebSocket) {
     ws.onmessage = (event) => this.receive(event.data);
-    ws.onclose = () => this.handleClose();
+    ws.onclose = (event) => this.handleClose(event.code);
     ws.onerror = () => {};
   }
 
@@ -79,16 +87,31 @@ export class Transport {
     }
     const parsed = parseServerMessage(data);
     if (parsed.ok) this.listener?.message(parsed.message);
-    else {
+    else if (hasUnknownType(data)) {
+      // An addition this client doesn't know (e.g. from a newer server): not an error.
+      return;
+    } else {
       this.listener?.invalid(
         new BeepBeepError("invalid-message", `Invalid server message: ${parsed.error}`),
       );
     }
   }
 
-  private handleClose(): void {
+  private handleClose(code?: number): void {
     if (this.closed) return;
     this.closed = true;
-    this.listener?.close();
+    this.listener?.close(code);
   }
+}
+
+/** True for valid JSON with a string `type` this client doesn't know. */
+function hasUnknownType(text: string): boolean {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (typeof data !== "object" || data === null || !("type" in data)) return false;
+  return typeof data.type === "string" && !KNOWN_TYPES.has(data.type);
 }
