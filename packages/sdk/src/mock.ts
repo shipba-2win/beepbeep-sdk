@@ -17,6 +17,7 @@ import {
   SessionCode,
 } from "@beep-beep/protocol";
 import { Emitter } from "./emitter";
+import { type MeasureOptions, measureRepeated, type RepeatedMeasureResult } from "./repeat";
 import {
   type BeepBeepClient,
   BeepBeepError,
@@ -253,7 +254,17 @@ class MockSession implements BeepBeepSession {
 
   // --- public API -----------------------------------------------------------
 
-  async measure(): Promise<RoundResult> {
+  measure(): Promise<RoundResult>;
+  measure(options: MeasureOptions): Promise<RepeatedMeasureResult>;
+  async measure(options?: MeasureOptions): Promise<RoundResult | RepeatedMeasureResult> {
+    if (options === undefined) return this.measureOnce();
+    return measureRepeated(options, {
+      runRound: () => this.measureOnce(),
+      idle: async () => {},
+    });
+  }
+
+  private async measureOnce(): Promise<RoundResult> {
     if (this.connection !== "connected") throw new BeepBeepError("internal", "Not connected");
     if (this.selfPeer.role !== "peer") {
       throw new BeepBeepError("forbidden", "Observers can't request Rounds");
@@ -300,19 +311,20 @@ class MockSession implements BeepBeepSession {
     });
   }
 
-  async calibrate(peerId: PeerId, knownDistanceCm: number) {
+  async calibrate(peerId: PeerId, knownDistanceCm: number, options: MeasureOptions = {}) {
     if (this.selfPeer.role !== "peer")
       throw new BeepBeepError("forbidden", "Observers can't calibrate");
     if (peerId === this.selfPeer.id || !this.members.some((p) => p.id === peerId)) {
       throw new BeepBeepError("peer-not-found", `No other peer ${peerId}`);
     }
-    const result = await this.measure();
-    const pair = result.distances.find(
+    const result = await this.measure(options);
+    const pair = result.pairs.find(
       (d) =>
         (d.a === peerId || d.b === peerId) &&
         (d.a === this.selfPeer.id || d.b === this.selfPeer.id),
     );
     if (!pair) throw new BeepBeepError("peer-not-found", `Peer ${peerId} wasn't in the Round`);
+    if (pair.cm === null) throw new BeepBeepError("internal", "The Rounds disagree on this pair");
     // D = base + (offSelf + offPeer) / 2, so moving D by Δ needs offSelf to move by 2Δ.
     const selfOffsetCm = Math.max(0, this.selfPeer.selfOffsetCm + 2 * (knownDistanceCm - pair.cm));
     this.updateSelf({ selfOffsetCm: round1(selfOffsetCm) });

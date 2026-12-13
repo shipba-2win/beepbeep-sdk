@@ -7,6 +7,7 @@ import {
   webAudioEngine,
 } from "@beep-beep/sdk";
 import { summarise, toWav, withRecordingTap } from "./diagnostics";
+import { describeRepeated, REPEATS } from "./repeats";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -187,10 +188,10 @@ buttons.leave.onclick = () =>
 
 buttons.measure.onclick = () =>
   guarded("measure", async () => {
-    setStatus("measuring...");
-    const result = await session?.measure();
+    setStatus(`measuring (${REPEATS} rounds)...`);
+    const result = await session?.measure({ repeats: REPEATS });
     setStatus("measured");
-    return result;
+    return result && describeRepeated(result);
   });
 
 buttons.calibrate.onclick = () =>
@@ -198,7 +199,9 @@ buttons.calibrate.onclick = () =>
     const peerId = peerSelect.value;
     if (!peerId) throw new Error("no other peer to calibrate against");
     setStatus("calibrating...");
-    const result = await session?.calibrate(peerId as never, Number(calibrateCm.value));
+    const result = await session?.calibrate(peerId as never, Number(calibrateCm.value), {
+      repeats: REPEATS,
+    });
     setStatus("calibrated");
     return result;
   });

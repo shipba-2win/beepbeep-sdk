@@ -1,4 +1,4 @@
-import { detectChirps, generateChirp, solveSelfOffset } from "@beep-beep/dsp";
+import { detectChirps, generateChirp } from "@beep-beep/dsp";
 import {
   type ChirpSpec,
   type ClientMessageInput,
@@ -18,6 +18,7 @@ import {
 import type { AudioEngine } from "./audio";
 import { Emitter } from "./emitter";
 import { type ReconnectPolicy, reconnectDelayMs, resolveReconnect } from "./reconnect";
+import { type MeasureOptions, measureRepeated, type RepeatedMeasureResult } from "./repeat";
 import { Transport, type WebSocketConstructor } from "./transport";
 import {
   type BeepBeepClient,
@@ -31,6 +32,9 @@ import {
   type SessionEvents,
 } from "./types";
 import { webAudioEngine } from "./web-audio-engine";
+
+/** Longest `measure({ repeats })` waits for the Session to go idle between Rounds. */
+const IDLE_TIMEOUT_MS = 2000;
 
 /** How long `calibrate()` waits for the server to confirm the new Self-offset. */
 const ANNOUNCE_TIMEOUT_MS = 3000;
@@ -254,7 +258,33 @@ class RealSession implements BeepBeepSession {
    * Asks the server for a Round and waits for its outcome. While the Round runs, this device
    * records, plays its Chirp in its Slot and reports its Detections (see `handleRound`).
    */
-  measure(): Promise<RoundResult> {
+  measure(): Promise<RoundResult>;
+  measure(options: MeasureOptions): Promise<RepeatedMeasureResult>;
+  measure(options?: MeasureOptions): Promise<RoundResult | RepeatedMeasureResult> {
+    if (options === undefined) return this.measureOnce();
+    return measureRepeated(options, {
+      runRound: () => this.measureOnce(),
+      idle: () => this.idle(),
+    });
+  }
+
+  /** Resolve once the Session shows no Round running, or after a short wait. */
+  private idle(): Promise<void> {
+    if (this.roundPhase === "idle" || this.connection !== "connected") return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      };
+      const stop = this.events.on("roundPhase", (phase) => {
+        if (phase === "idle") done();
+      });
+      const timer = setTimeout(done, IDLE_TIMEOUT_MS);
+    });
+  }
+
+  private measureOnce(): Promise<RoundResult> {
     if (this.connection !== "connected") {
       return Promise.reject(new BeepBeepError("internal", `Not connected (${this.connection})`));
     }
@@ -277,7 +307,11 @@ class RealSession implements BeepBeepSession {
    * keep it for this client and re-announce it with `peer.ready` so the server applies it to all
    * later Pair Distances.
    */
-  async calibrate(peerId: PeerId, knownDistanceCm: number): Promise<{ selfOffsetCm: number }> {
+  async calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options: MeasureOptions = {},
+  ): Promise<{ selfOffsetCm: number }> {
     if (this.self.role !== "peer") {
       throw new BeepBeepError("forbidden", "Observers can't calibrate");
     }
@@ -293,26 +327,19 @@ class RealSession implements BeepBeepSession {
     if (sampleRate === null) {
       throw new BeepBeepError("internal", "Call unlockAudio() before calibrating");
     }
-    const result = await this.measure();
-    const solved = solveSelfOffset({
-      peerId: this.selfId,
-      otherId: peerId,
-      otherSelfOffsetCm: other.selfOffsetCm,
-      knownDistanceCm,
-      // A Round may hold more Peers; the solver wants just the pair and their two Chirps.
-      reports: result.reports
-        .filter((r) => r.peerId === this.selfId || r.peerId === peerId)
-        .map((r) => ({
-          ...r,
-          detections: r.detections.filter(
-            (d) => d.emitterId === this.selfId || d.emitterId === peerId,
-          ),
-        })),
-      ...(this.init.speedOfSound === undefined ? {} : { speedOfSound: this.init.speedOfSound }),
-    });
-    if (!solved.ok) {
-      throw new BeepBeepError("internal", `Could not solve the Self-offset: ${solved.error.kind}`);
+    const result = await this.measure(options);
+    const pair = result.pairs.find(
+      (p) => (p.a === this.selfId && p.b === peerId) || (p.a === peerId && p.b === this.selfId),
+    );
+    if (!pair || pair.cm === null) {
+      throw new BeepBeepError(
+        "internal",
+        `Could not solve the Self-offset: the Rounds disagree (${pair?.agreeing ?? 0} of ${pair?.rounds ?? 0} agree)`,
+      );
     }
+    // The server's distance used the Self-offset announced before the Rounds. D moves by half of
+    // any change in this Peer's offset, so reaching the known distance needs twice the error.
+    const solved = { value: this.self.selfOffsetCm + 2 * (knownDistanceCm - pair.cm) };
     this.selfOffset = solved.value;
     this.markReady(sampleRate);
     await this.announced(solved.value);

@@ -9,6 +9,7 @@ import type {
   RoundResult,
   SessionCode,
 } from "@beep-beep/protocol";
+import type { MeasureOptions, RepeatedMeasureResult } from "./repeat";
 
 /** State of the client's connection to the server. */
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "closed";
@@ -98,12 +99,23 @@ export interface BeepBeepSession {
    * (`busy`, `not-enough-peers`, `forbidden`, ...) if it can't start.
    */
   measure(): Promise<RoundResult>;
+  /**
+   * Run `options.repeats` Rounds (default 1) back to back and combine them by median, rejecting
+   * pairs whose Rounds disagree. Aborted Rounds are skipped within the retry budget; once it is
+   * spent this rejects with the last {@link RoundAbortedError}.
+   */
+  measure(options: MeasureOptions): Promise<RepeatedMeasureResult>;
 
   /**
    * Run a Round with `peerId` placed `knownDistanceCm` away, derive this device's Self-offset
-   * from it, and use it for all later Rounds.
+   * from it, and use it for all later Rounds. With `options.repeats` the Self-offset is solved
+   * from the combined distance; it rejects if the Rounds don't agree on this pair.
    */
-  calibrate(peerId: PeerId, knownDistanceCm: number): Promise<{ selfOffsetCm: number }>;
+  calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options?: MeasureOptions,
+  ): Promise<{ selfOffsetCm: number }>;
 
   /** Leave the Session and close the connection. */
   leave(): Promise<void>;

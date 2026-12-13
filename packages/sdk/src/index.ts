@@ -7,6 +7,11 @@ export {
   type MockClientOptions,
   type MockControls,
 } from "./mock";
+export {
+  MAX_REPEATS,
+  type MeasureOptions,
+  type RepeatedMeasureResult,
+} from "./repeat";
 export type { WebSocketConstructor } from "./transport";
 export * from "./types";
 export {
