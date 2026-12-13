@@ -9,3 +9,4 @@ coverage/
 
 # playground dev certificates (never commit private keys)
 playground/certs/
+dist-test/

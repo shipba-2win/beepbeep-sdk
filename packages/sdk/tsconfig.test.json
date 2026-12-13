@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist-test",
+    "tsBuildInfoFile": "dist-test/.tsbuildinfo",
+    "emitDeclarationOnly": true,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "include": ["src/**/*.test.ts"],
+  "references": [
+    {
+      "path": "."
+    },
+    {
+      "path": "../protocol"
+    },
+    {
+      "path": "../dsp"
+    }
+  ]
+}

@@ -2,18 +2,13 @@
 
 Browser client for BeepBeep acoustic ranging. Terms (Session, Peer, Round, Chirp, ...) are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
 
-> Status: the public interface, all types, and the mock client are final for the first iteration. The real client (`createBeepBeepClient`) is in progress (#13, #14). Build against the mock now; switching is a one-line change.
-
-## Install (until it's published)
+## Install
 
 ```sh
-# in this repo
-cd packages/sdk && bun link
-# in your demo app
-bun link @beepbeep/sdk
+npm install @beepbeep/sdk   # or: bun add @beepbeep/sdk
 ```
 
-The package ships TypeScript source; Vite and Bun bundle it directly.
+The package is ESM with type declarations. It depends on `@beepbeep/protocol` and `@beepbeep/dsp`, which install with it.
 
 ## Use the mock
 
