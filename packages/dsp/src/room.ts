@@ -1,5 +1,5 @@
 import type { ChirpSpec } from "@beep-beep/protocol";
-import { generateChirp } from "./chirp";
+import { chirpSample, generateChirp } from "./chirp";
 
 /** A reverberant room for test recordings: early reflections plus a decaying diffuse tail. */
 export interface RoomOptions {
@@ -12,8 +12,21 @@ export interface RoomOptions {
   drrDb?: number;
   /** Number of discrete early reflections in the first 20 ms. Default 6. */
   earlyReflections?: number;
+  /**
+   * One strong early reflection on top of the random echoes, e.g. off a nearby wall or table.
+   * Real direct sounds weaken with distance while such a reflection doesn't, so past ~2 m it
+   * can be louder than the direct sound. Default: none.
+   */
+  strongReflection?: StrongReflection;
   /** Seed for the echo pattern. Default 1. */
   seed?: number;
+}
+
+export interface StrongReflection {
+  /** Amplitude relative to the direct sound; 2 is 6 dB stronger. Negative flips the polarity. */
+  gain: number;
+  /** Extra path delay after the direct sound in ms, typically 0.3-5. */
+  delayMs: number;
 }
 
 export interface RoomChirp {
@@ -55,7 +68,7 @@ function gaussian(rand: () => number): number {
 
 /**
  * Room impulse response without the direct path, scaled so its energy is `drrDb` below a unit
- * direct sound. Starts 1 ms after the direct sound (the first reflection can't arrive earlier).
+ * direct sound. Random echoes start 1 ms after the direct sound; an optional strong reflection can come sooner.
  */
 export function roomEchoes(sampleRate: number, options: RoomOptions = {}): Float64Array {
   const { rt60Ms = 400, drrDb = 0, earlyReflections = 6, seed = 1 } = options;
@@ -75,6 +88,12 @@ export function roomEchoes(sampleRate: number, options: RoomOptions = {}): Float
   for (const v of h) energy += v * v;
   const scale = Math.sqrt(10 ** (-drrDb / 10) / Math.max(energy, 1e-12));
   for (let i = 0; i < length; i++) h[i] = (h[i] as number) * scale;
+  // Added after scaling so its gain stays relative to the direct sound whatever `drrDb` is.
+  const reflection = options.strongReflection;
+  if (reflection) {
+    const at = Math.round((reflection.delayMs / 1000) * sampleRate);
+    if (at >= 0 && at < length) h[at] = (h[at] as number) + reflection.gain;
+  }
   return h;
 }
 
@@ -101,14 +120,13 @@ export function synthesizeRoomRecording(options: RoomRecordingOptions): Float32A
   }
   chirps.forEach(({ delaySamples, gain = 1 }, index) => {
     const echoes = roomEchoes(sampleRate, { ...options, seed: seed * 31 + index });
-    // Direct path at a fractional delay (linear interpolation is enough for tests).
+    // Direct path at a fractional delay, evaluated analytically: linear interpolation would
+    // attenuate a near-ultrasonic Chirp by up to 10 dB and make the direct sound look weaker.
     const base = Math.floor(delaySamples);
-    const frac = delaySamples - base;
-    for (let i = 0; i < chirp.length; i++) {
-      const v = gain * (chirp[i] as number);
-      const a = base + i;
-      if (a >= 0 && a < length) out[a] = (out[a] as number) + v * (1 - frac);
-      if (a + 1 >= 0 && a + 1 < length) out[a + 1] = (out[a + 1] as number) + v * frac;
+    const start = Math.max(0, Math.ceil(delaySamples));
+    const end = Math.min(length, Math.ceil(delaySamples + chirp.length));
+    for (let i = start; i < end; i++) {
+      out[i] = (out[i] as number) + gain * chirpSample(spec, sampleRate, i - delaySamples);
     }
     // Echoes: chirp convolved with the room response, after the direct sound.
     for (let k = 0; k < echoes.length; k++) {
