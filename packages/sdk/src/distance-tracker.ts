@@ -1,3 +1,4 @@
+import { type ConsistencyOptions, findInconsistentPairs } from "@beep-beep/dsp";
 import type { PairDistance, PeerId, RoundResult } from "@beep-beep/protocol";
 import { Emitter } from "./emitter";
 
@@ -21,6 +22,11 @@ export interface DistanceTrackerOptions {
   staleAfterMs?: number;
   /** Clock in ms. Default `Date.now`. Injectable for tests. */
   now?: () => number;
+  /**
+   * Ignore Pair Distances that can't be right (beyond `maxRangeCm`, or the longest side of an
+   * impossible triangle) before they reach the filter. `false` takes every distance. Default on.
+   */
+  consistency?: ConsistencyOptions | false;
 }
 
 /** What the tracker knows about one pair. `a` and `b` are in the order they were first seen. */
@@ -110,6 +116,7 @@ export function createDistanceTracker(options: DistanceTrackerOptions = {}): Dis
   const q = (options.processNoiseCm ?? 0.25) ** 2;
   const staleAfterMs = options.staleAfterMs ?? 5000;
   const now = options.now ?? Date.now;
+  const consistency = options.consistency;
 
   const emitter = new Emitter<DistanceTrackerEvents>();
   const pairs = new Map<string, PairState>();
@@ -213,7 +220,9 @@ export function createDistanceTracker(options: DistanceTrackerOptions = {}): Dis
       const at = atMs ?? now();
       sweep();
       const out: PairTrack[] = [];
+      const bad = consistency === false ? [] : findInconsistentPairs(round.distances, consistency);
       for (const d of round.distances) {
+        if (bad.some((f) => f.a === d.a && f.b === d.b)) continue;
         const t = ingest(d, at);
         if (t) out.push(t);
       }

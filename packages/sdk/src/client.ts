@@ -25,8 +25,11 @@ import {
   type BeepBeepClientOptions,
   BeepBeepError,
   type BeepBeepSession,
+  type CalibrateOptions,
+  CalibrationError,
   type ConnectionState,
   type CreateSessionOptions,
+  DEFAULT_MAX_SELF_OFFSET_CM,
   type JoinSessionOptions,
   RoundAbortedError,
   type SessionEvents,
@@ -310,7 +313,7 @@ class RealSession implements BeepBeepSession {
   async calibrate(
     peerId: PeerId,
     knownDistanceCm: number,
-    options: MeasureOptions = {},
+    options: CalibrateOptions = {},
   ): Promise<{ selfOffsetCm: number }> {
     if (this.self.role !== "peer") {
       throw new BeepBeepError("forbidden", "Observers can't calibrate");
@@ -340,6 +343,13 @@ class RealSession implements BeepBeepSession {
     // The server's distance used the Self-offset announced before the Rounds. D moves by half of
     // any change in this Peer's offset, so reaching the known distance needs twice the error.
     const solved = { value: this.self.selfOffsetCm + 2 * (knownDistanceCm - pair.cm) };
+    const max = options.maxSelfOffsetCm ?? DEFAULT_MAX_SELF_OFFSET_CM;
+    if (!(solved.value >= 0 && solved.value <= max)) {
+      // A real Self-offset is the speaker-to-mic distance of one device: a few cm on a phone,
+      // up to ~30 cm on a laptop. Anything else means the measurement was off (devices moved,
+      // wrong known distance, a misdetection), so don't store or announce it.
+      throw new CalibrationError(solved.value, pair.cm, knownDistanceCm, max);
+    }
     this.selfOffset = solved.value;
     this.markReady(sampleRate);
     await this.announced(solved.value);
