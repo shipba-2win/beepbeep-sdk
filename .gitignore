@@ -10,3 +10,6 @@ coverage/
 # playground dev certificates (never commit private keys)
 playground/certs/
 dist-test/
+
+# copied from the root LICENSE at pack time (scripts/pack.ts)
+packages/*/LICENSE

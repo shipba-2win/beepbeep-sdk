@@ -1,4 +1,4 @@
-export * from "@beepbeep/protocol";
+export * from "@beep-beep/protocol";
 export type { AudioEngine } from "./audio";
 export { type BeepBeepClientDependencies, createBeepBeepClient } from "./client";
 export {

@@ -1,4 +1,4 @@
-import { detectChirps, generateChirp, solveSelfOffset } from "@beepbeep/dsp";
+import { detectChirps, generateChirp, solveSelfOffset } from "@beep-beep/dsp";
 import {
   type ChirpSpec,
   type ClientMessageInput,
@@ -14,7 +14,7 @@ import {
   type ServerMessage,
   type SessionCode,
   type SessionState,
-} from "@beepbeep/protocol";
+} from "@beep-beep/protocol";
 import type { AudioEngine } from "./audio";
 import { Emitter } from "./emitter";
 import { type ReconnectPolicy, reconnectDelayMs, resolveReconnect } from "./reconnect";

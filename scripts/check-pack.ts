@@ -29,8 +29,10 @@ const forbidden = [
 const packed = await packAll();
 const problems: string[] = [];
 for (const pkg of packed) {
-  console.log(`\n@beepbeep/${pkg.name}: ${pkg.files.length} files`);
+  console.log(`\n@beep-beep/${pkg.name}: ${pkg.files.length} files`);
   for (const f of pkg.files) console.log(`  ${f}`);
+  for (const required of ["package.json", "README.md", "LICENSE"])
+    if (!pkg.files.includes(required)) problems.push(`${pkg.name}: ${required} is missing`);
   if (!pkg.files.includes("dist/index.js")) problems.push(`${pkg.name}: dist/index.js is missing`);
   if (!pkg.files.includes("dist/index.d.ts"))
     problems.push(`${pkg.name}: dist/index.d.ts is missing`);

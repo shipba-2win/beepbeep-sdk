@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { PeerId, Report } from "@beepbeep/protocol";
+import type { PeerId, Report } from "@beep-beep/protocol";
 import {
   computeDistanceMatrix,
   DEFAULT_SPEED_OF_SOUND,

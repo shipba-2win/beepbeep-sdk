@@ -1,4 +1,4 @@
-import type { ChirpSpec } from "@beepbeep/protocol";
+import type { ChirpSpec } from "@beep-beep/protocol";
 
 /**
  * The device's audio, injected into the client so Rounds can run without a browser.

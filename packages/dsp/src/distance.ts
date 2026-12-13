@@ -1,4 +1,4 @@
-import type { Confidence, Detection, PairDistance, PeerId, Report } from "@beepbeep/protocol";
+import type { Confidence, Detection, PairDistance, PeerId, Report } from "@beep-beep/protocol";
 
 /** Default speed of sound in air, m/s (about 20 °C). */
 export const DEFAULT_SPEED_OF_SOUND = 343;

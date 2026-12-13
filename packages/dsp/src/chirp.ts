@@ -1,4 +1,4 @@
-import type { ChirpSpec } from "@beepbeep/protocol";
+import type { ChirpSpec } from "@beep-beep/protocol";
 
 /** Number of samples in a Chirp of `spec` at `sampleRate`. */
 export function chirpLength(spec: ChirpSpec, sampleRate: number): number {

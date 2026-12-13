@@ -1,4 +1,4 @@
-import type { Confidence } from "@beepbeep/protocol";
+import type { Confidence } from "@beep-beep/protocol";
 import { fft, nextPow2 } from "./fft";
 
 /** A Chirp found in a recording; the protocol `Detection` minus its emitter. */

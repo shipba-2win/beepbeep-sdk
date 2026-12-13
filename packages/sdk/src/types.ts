@@ -8,7 +8,7 @@ import type {
   RoundPhase,
   RoundResult,
   SessionCode,
-} from "@beepbeep/protocol";
+} from "@beep-beep/protocol";
 
 /** State of the client's connection to the server. */
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "closed";

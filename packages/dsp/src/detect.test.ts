@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { type ChirpSpec, DEFAULT_CHIRP_SPEC, NEAR_ULTRASONIC_CHIRP_SPEC } from "@beepbeep/protocol";
+import {
+  type ChirpSpec,
+  DEFAULT_CHIRP_SPEC,
+  NEAR_ULTRASONIC_CHIRP_SPEC,
+} from "@beep-beep/protocol";
 import { chirpLength, generateChirp } from "./chirp";
 import { detectChirps } from "./detect";
 import { synthesizeRecording } from "./synth";

@@ -3,9 +3,9 @@
  * packages, installs the tarballs into temp projects (nothing comes from this
  * workspace or from the registry), then:
  *   A. type-checks and runs an import of createBeepBeepClient and createMockClient
- *      from @beepbeep/sdk (bun install, tsc, bun run);
+ *      from @beep-beep/sdk (bun install, tsc, bun run);
  *   B. runs protocol and dsp alone in plain Node and in Bun, with every browser
- *      global removed and without @beepbeep/sdk installed (npm install).
+ *      global removed and without @beep-beep/sdk installed (npm install).
  * Run after `bun run build`.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -29,10 +29,10 @@ function write(dir: string, file: string, text: string) {
   writeFileSync(join(dir, file), text);
 }
 function manifest(dir: string, names: string[]) {
-  const deps = Object.fromEntries(names.map((n) => [`@beepbeep/${n}`, `file:${tarball(n)}`]));
+  const deps = Object.fromEntries(names.map((n) => [`@beep-beep/${n}`, `file:${tarball(n)}`]));
   // The tarballs depend on each other by real version; point those at the local tarballs too.
   const overrides = Object.fromEntries(
-    ["protocol", "dsp"].map((n) => [`@beepbeep/${n}`, `file:${tarball(n)}`]),
+    ["protocol", "dsp"].map((n) => [`@beep-beep/${n}`, `file:${tarball(n)}`]),
   );
   write(
     dir,
@@ -57,8 +57,8 @@ try {
   write(
     a,
     "index.ts",
-    `import { createBeepBeepClient, createMockClient, type BeepBeepClient, DEFAULT_CHIRP_SPEC, PROTOCOL_VERSION } from "@beepbeep/sdk";
-import { generateChirp } from "@beepbeep/dsp";
+    `import { createBeepBeepClient, createMockClient, type BeepBeepClient, DEFAULT_CHIRP_SPEC, PROTOCOL_VERSION } from "@beep-beep/sdk";
+import { generateChirp } from "@beep-beep/dsp";
 
 const mock: BeepBeepClient = createMockClient({ otherPeers: 1, latencyMs: 0, slotMs: 20, seed: 1 });
 const real: BeepBeepClient = createBeepBeepClient({ serverUrl: "ws://localhost:0/ws" });
@@ -106,8 +106,8 @@ session.leave();
     `for (const g of ["window", "document", "AudioContext", "AudioWorkletNode", "MediaStream", "OfflineAudioContext"]) {
   if (g in globalThis) throw new Error("browser global present: " + g);
 }
-const protocol = await import("@beepbeep/protocol");
-const dsp = await import("@beepbeep/dsp");
+const protocol = await import("@beep-beep/protocol");
+const dsp = await import("@beep-beep/dsp");
 const msg = protocol.ClientMessage.parse(protocol.fixtures.clientMessages.create);
 const chirp = dsp.generateChirp(protocol.DEFAULT_CHIRP_SPEC, 48000);
 console.log(typeof process !== "undefined" && process.versions.bun ? "bun" : "node", "ok:", msg.type, "v" + protocol.PROTOCOL_VERSION, "chirp", chirp.length, "samples");
@@ -115,7 +115,9 @@ console.log(typeof process !== "undefined" && process.versions.bun ? "bun" : "no
   );
   console.log("B: npm install (protocol + dsp tarballs)");
   await run(["npm", "install", "--no-audit", "--no-fund", "--loglevel=error"], b);
-  const installed = (await run(["ls", join(b, "node_modules", "@beepbeep")], b)).trim().split("\n");
+  const installed = (await run(["ls", join(b, "node_modules", "@beep-beep")], b))
+    .trim()
+    .split("\n");
   if (installed.includes("sdk")) throw new Error("sdk must not be installed in project B");
   console.log("B: node main.mjs");
   console.log((await run(["node", "main.mjs"], b)).trim());

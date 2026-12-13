@@ -1,5 +1,5 @@
-import { generateChirp } from "@beepbeep/dsp";
-import type { ChirpSpec } from "@beepbeep/protocol";
+import { generateChirp } from "@beep-beep/dsp";
+import type { ChirpSpec } from "@beep-beep/protocol";
 import type { AudioEngine } from "./audio";
 import { RingBuffer } from "./ring-buffer";
 import { BeepBeepError } from "./types";

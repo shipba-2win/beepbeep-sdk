@@ -1,4 +1,4 @@
-import { type BeepBeepSession, createBeepBeepClient, type SessionEventName } from "@beepbeep/sdk";
+import { type BeepBeepSession, createBeepBeepClient, type SessionEventName } from "@beep-beep/sdk";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);

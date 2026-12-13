@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -25,13 +25,18 @@ export interface PackedPackage {
   files: string[];
 }
 
-/** Packs every package with `bun pm pack` (workspace:* is resolved to real versions). */
+/**
+ * Packs every package with `bun pm pack` (workspace:* is resolved to real versions), after
+ * copying the root LICENSE into each package.
+ */
 export async function packAll(destination?: string): Promise<PackedPackage[]> {
   const dest = destination ?? mkdtempSync(join(tmpdir(), "beepbeep-pack-"));
   mkdirSync(dest, { recursive: true });
   const result: PackedPackage[] = [];
   for (const name of packages) {
     const dir = join(root, "packages", name);
+    // The root LICENSE is the single source; each tarball gets a copy (git-ignored in packages/).
+    copyFileSync(join(root, "LICENSE"), join(dir, "LICENSE"));
     const before = new Set(readdirSync(dest));
     await run(["bun", "pm", "pack", "--destination", dest], dir);
     const created = readdirSync(dest).filter((f) => f.endsWith(".tgz") && !before.has(f));

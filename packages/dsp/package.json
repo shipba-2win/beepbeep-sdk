@@ -1,5 +1,5 @@
 {
-  "name": "@beepbeep/dsp",
+  "name": "@beep-beep/dsp",
   "version": "0.1.0",
   "description": "Pure DSP and distance math for BeepBeep acoustic ranging: chirps, matched-filter detection, distances, layout.",
   "keywords": [
@@ -8,7 +8,7 @@
     "chirp",
     "web-audio"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/shipba-2win/beepbeep-sdk.git",
@@ -33,7 +33,8 @@
   "files": [
     "dist",
     "!dist/.tsbuildinfo",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public"
@@ -42,6 +43,6 @@
     "build": "tsc -b && bun build src/index.ts --outdir dist --target browser --format esm --packages external"
   },
   "dependencies": {
-    "@beepbeep/protocol": "workspace:*"
+    "@beep-beep/protocol": "workspace:*"
   }
 }

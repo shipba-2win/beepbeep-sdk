@@ -15,7 +15,7 @@ import {
   SESSION_CODE_ALPHABET,
   SESSION_CODE_LENGTH,
   SessionCode,
-} from "@beepbeep/protocol";
+} from "@beep-beep/protocol";
 import { Emitter } from "./emitter";
 import {
   type BeepBeepClient,
@@ -335,7 +335,7 @@ class MockSession implements BeepBeepSession {
   /**
    * Builds Reports the way real Peers would see them (each with its own recording start and
    * sample rate), then derives distances from them with the BeepBeep formula.
-   * The real distance math lives in @beepbeep/dsp; this stand-in only has to be plausible.
+   * The real distance math lives in @beep-beep/dsp; this stand-in only has to be plausible.
    */
   private simulateRound(roundId: string, order: Peer[]): RoundResult {
     const c = this.cfg.speedOfSoundCmS;
@@ -402,7 +402,7 @@ class MockSession implements BeepBeepSession {
   /**
    * True positions moved into the Layout frame (`order[0]` at the origin, `order[1]` on +x,
    * first off-axis Peer at y > 0). The real solver (MDS from the Distance Matrix) lives in
-   * @beepbeep/dsp; the mock only has to return the same shape and frame.
+   * @beep-beep/dsp; the mock only has to return the same shape and frame.
    */
   private layoutOf(order: PeerId[]): Position[] | null {
     if (order.length < 3) return null;

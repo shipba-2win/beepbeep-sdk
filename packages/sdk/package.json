@@ -1,5 +1,5 @@
 {
-  "name": "@beepbeep/sdk",
+  "name": "@beep-beep/sdk",
   "version": "0.1.0",
   "description": "Browser client for BeepBeep acoustic ranging: real and mock clients over Web Audio.",
   "keywords": [
@@ -8,7 +8,7 @@
     "chirp",
     "web-audio"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/shipba-2win/beepbeep-sdk.git",
@@ -33,7 +33,8 @@
   "files": [
     "dist",
     "!dist/.tsbuildinfo",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public"
@@ -42,7 +43,7 @@
     "build": "tsc -b && bun build src/index.ts --outdir dist --target browser --format esm --packages external"
   },
   "dependencies": {
-    "@beepbeep/protocol": "workspace:*",
-    "@beepbeep/dsp": "workspace:*"
+    "@beep-beep/protocol": "workspace:*",
+    "@beep-beep/dsp": "workspace:*"
   }
 }

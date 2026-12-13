@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes @beepbeep/protocol, @beepbeep/dsp and @beepbeep/sdk to npm when a v* tag is pushed.
+# Publishes @beep-beep/protocol, @beep-beep/dsp and @beep-beep/sdk to npm when a v* tag is pushed.
 # Needs the NPM_TOKEN repo secret (see README, "Releasing").
 
 on:

@@ -19,7 +19,7 @@ describe("the fake server is not reachable from the package", () => {
       },
       "./package.json": "./package.json",
     });
-    expect(pkg.files).toEqual(["dist", "!dist/.tsbuildinfo", "README.md"]);
+    expect(pkg.files).toEqual(["dist", "!dist/.tsbuildinfo", "README.md", "LICENSE"]);
   });
 
   test("the public exports contain no fake server", () => {
