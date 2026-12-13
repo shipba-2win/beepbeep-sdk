@@ -34,6 +34,16 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): Audio
         "Microphone access is not available (is the page served over HTTPS?)",
       );
     }
+    // iOS Safari mutes Web Audio in silent mode and ducks it while the mic records, unless the
+    // page asks for a play-and-record session (Safari 16.4+). Elsewhere this API is missing.
+    const audioSession = (navigator as { audioSession?: { type: string } }).audioSession;
+    if (audioSession) {
+      try {
+        audioSession.type = "play-and-record";
+      } catch {
+        // Unsupported value: keep the browser's default session.
+      }
+    }
     // Create and resume the context first: both must happen synchronously inside the gesture.
     const context = new Ctor();
     const resumed = context.resume();
