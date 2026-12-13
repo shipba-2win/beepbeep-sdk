@@ -11,6 +11,7 @@ import {
 } from "@beep-beep/sdk";
 import { summarise, toWav, withRecordingTap } from "./diagnostics";
 import { setUpGroundTruth } from "./ground-truth";
+import { describeRepeated, REPEATS } from "./repeats";
 import { createTrackerView } from "./tracker";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -209,10 +210,10 @@ buttons.leave.onclick = () =>
 
 buttons.measure.onclick = () =>
   guarded("measure", async () => {
-    setStatus("measuring...");
-    const result = await session?.measure();
+    setStatus(`measuring (${REPEATS} rounds)...`);
+    const result = await session?.measure({ repeats: REPEATS });
     setStatus("measured");
-    return result;
+    return result && describeRepeated(result);
   });
 
 // "Measure continuously": Rounds back to back until unchecked, the Session ends or one fails.
@@ -235,7 +236,9 @@ buttons.calibrate.onclick = () =>
     const peerId = peerSelect.value;
     if (!peerId) throw new Error("no other peer to calibrate against");
     setStatus("calibrating...");
-    const result = await session?.calibrate(peerId as never, Number(calibrateCm.value));
+    const result = await session?.calibrate(peerId as never, Number(calibrateCm.value), {
+      repeats: REPEATS,
+    });
     setStatus("calibrated");
     return result;
   });
