@@ -3,7 +3,6 @@
   "references": [
     { "path": "packages/protocol" },
     { "path": "packages/dsp" },
-    { "path": "packages/sdk" },
-    { "path": "packages/server" }
+    { "path": "packages/sdk" }
   ]
 }
