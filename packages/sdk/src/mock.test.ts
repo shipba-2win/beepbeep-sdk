@@ -4,6 +4,7 @@ import {
   BeepBeepError,
   createMockClient,
   NEAR_ULTRASONIC_CHIRP_SPEC,
+  pairBiasKey,
   RoundAbortedError,
   RoundResult,
   SessionCode,
@@ -168,5 +169,95 @@ describe("createMockClient", () => {
     expect(session.self.selfOffsetCm).toBe(selfOffsetCm);
     const after = await session.measure();
     expect(after.distances[0]?.cm).toBeCloseTo(100, 0);
+  });
+
+  describe("subsets, partial results and pair bias", () => {
+    const setup = async (otherPeers: number) => {
+      const client = createMockClient({ ...fast, otherPeers, noiseCm: 0 });
+      await client.unlockAudio();
+      const session = await client.create({ name: "Laptop" });
+      const ids = session.peers.map((p) => p.id);
+      return { client, session, ids };
+    };
+
+    test("measure({ peers }) runs the Round over the subset only", async () => {
+      const { session, ids } = await setup(2);
+      const [a, b, c] = ids as [string, string, string];
+
+      const result = await session.measure({ peers: [b, c] });
+
+      expect(result.order).toEqual([b, c]);
+      expect(result.distances).toHaveLength(1);
+      expect(result.dropped).toBeUndefined();
+      expect(a).toBe(session.self.id);
+    });
+
+    test("a bad subset is refused like the server does", async () => {
+      const { session, ids } = await setup(2);
+      const first = ids[0] as string;
+      await expect(session.measure({ peers: [first] })).rejects.toMatchObject({
+        code: "not-enough-peers",
+      });
+      await expect(session.measure({ peers: [first, "nobody"] })).rejects.toMatchObject({
+        code: "peer-not-found",
+      });
+    });
+
+    test("a deaf Peer drops its pairs instead of aborting, and the Round aborts if none is left", async () => {
+      const { client, session, ids } = await setup(2);
+      const [a, b, c] = ids as [string, string, string];
+      client.simulate.setDeaf(c);
+
+      const result = await session.measure();
+
+      expect(result.distances.map((d) => [d.a, d.b])).toEqual([[a, b]]);
+      expect(result.dropped).toEqual([
+        { a, b: c, reason: "low-confidence" },
+        { a: b, b: c, reason: "low-confidence" },
+      ]);
+      expect(result.layout).toBeNull();
+      expect(RoundResult.safeParse(result).success).toBe(true);
+      await expect(session.measure({ peers: [a, c] })).rejects.toBeInstanceOf(RoundAbortedError);
+    });
+
+    test("calibrate runs over the two devices only, so a deaf third Peer can't break it", async () => {
+      const { client, session, ids } = await setup(2);
+      const [, b, c] = ids as [string, string, string];
+      client.simulate.setDeaf(c);
+      client.simulate.movePeer(session.self.id, 0, 0);
+      client.simulate.movePeer(b, 90, 0);
+
+      const { selfOffsetCm } = await session.calibrate(b, 100);
+
+      expect(selfOffsetCm).toBeCloseTo(20, 0);
+    });
+
+    test("pair-bias calibration learns a signed bias and corrects later results", async () => {
+      const { client, session, ids } = await setup(1);
+      const [a, b] = ids as [string, string];
+      client.simulate.movePeer(a, 0, 0);
+      client.simulate.movePeer(b, 106, 0);
+
+      const { pairBiasCm } = await session.calibrate(b, 100, { mode: "pair-bias" });
+
+      expect(pairBiasCm).toBeCloseTo(-6, 0);
+      expect(session.pairBiasCm()).toEqual({ [pairBiasKey(a, b)]: pairBiasCm });
+      expect(session.self.selfOffsetCm).toBe(0);
+      expect((await session.measure()).distances[0]?.cm).toBeCloseTo(100, 0);
+      const again = await session.calibrate(b, 100, { mode: "pair-bias" });
+      expect(again.pairBiasCm).toBeCloseTo(pairBiasCm, 0);
+    });
+
+    test("the pairBiasCm option is applied from the start", async () => {
+      const client = createMockClient({
+        ...fast,
+        otherPeers: 1,
+        noiseCm: 0,
+        pairBiasCm: { "x|y": 3 },
+      });
+      await client.unlockAudio();
+      const session = await client.create({ name: "L" });
+      expect(session.pairBiasCm()).toEqual({ "x|y": 3 });
+    });
   });
 });

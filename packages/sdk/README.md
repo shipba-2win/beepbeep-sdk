@@ -48,6 +48,7 @@ button.onclick = async () => {
 
 `client.simulate` drives the mock from your UI or tests:
 
+- `setDeaf(id, deaf?)`: a deaf Peer's pairs are dropped (`low-confidence`); the Round aborts if none remain
 - `abortNextRound(reason, peerId?)`: the next `measure()` rejects with `RoundAbortedError`
 - `addPeer(name?, role?)` / `removePeer(id)`: members join and leave (removing during a Round aborts it with `peer-dropped`)
 - `movePeer(id, x, y)` / `positions()`: set and read true positions in cm
@@ -59,11 +60,26 @@ button.onclick = async () => {
 - `client.create({ name, chirp? })` / `client.join(code, { name, role? })` → `BeepBeepSession`
 - `session.code`, `session.self`, `session.peers`, `session.chirp`, `session.connection`, `session.roundPhase`
 - `session.on(event, handler)` → unsubscribe function. Events: `peers`, `state`, `roundPhase`, `round`, `aborted`, `error`
-- `session.measure()` → `Promise<RoundResult>`
-- `session.calibrate(peerId, knownDistanceCm)` → `Promise<{ selfOffsetCm }>`
+- `session.measure()` → `Promise<RoundResult>`. `session.measure({ peers: [idA, idB], repeats? })` runs the Round over only those Peers (at least 2 Ready Peers of the Session; you need not be one of them), so a device that can't hear the others can't break it.
+- `session.calibrate(peerId, knownDistanceCm)` → `Promise<{ selfOffsetCm }>`. Its Rounds run over you and `peerId` only. `calibrate(peerId, cm, { mode: "pair-bias" })` → `Promise<{ pairBiasCm }>` learns a signed correction for that pair instead (see "Partial results and pair bias").
+- `session.pairBiasCm()` → the pair bias this client applies, keyed by `pairBiasKey(a, b)`
 - `session.leave()`
 
 Errors are `BeepBeepError` (with `code`: `busy`, `not-enough-peers`, `forbidden`, `session-not-found`, ...) or `RoundAbortedError` (with `reason`: `low-confidence`, `detection-count`, `arming-timeout`, `collecting-timeout`, `peer-dropped`).
+
+## Partial results and pair bias
+
+When a Peer can't hear another (a laptop missing a phone's near-ultrasonic Chirp), the server leaves the affected pairs out instead of aborting the Round. `result.distances` holds the pairs it measured and `result.dropped` the others, `[{ a, b, reason }]` with `reason` `low-confidence`, `missing-detection` or `inconsistent`. `result.layout` covers the Peers that still have a pair, and is `null` with fewer than 3. The Round aborts only if no pair is left. Repeated `measure({ repeats })` results list in `dropped` the pairs no Round measured.
+
+Pair bias is a signed correction in cm for one pair of devices, for a constant error that a Self-offset (never negative) can't express. `calibrate(peerId, knownCm, { mode: "pair-bias" })` stores `known − measured` for the pair, and the client adds it to that pair in every `round` event and `measure()` result, before the consistency checks and the tracker. Pass a saved table with the `pairBiasCm` client option:
+
+```ts
+const client = createBeepBeepClient({ serverUrl, pairBiasCm: { [pairBiasKey(idA, idB)]: -6 } });
+const { pairBiasCm } = await session.calibrate(idB, 150, { mode: "pair-bias", repeats: 3 });
+session.pairBiasCm(); // { "<idA>|<idB>": -6.2 }  (ids sorted, joined with "|")
+```
+
+Pair bias is client-side only: the server and the other devices see uncorrected distances unless they use the same table. Peer ids change between Sessions, so a table only fits the Peers it was learned for.
 
 ## Types and fixtures
 

@@ -7,7 +7,9 @@
  * server repo's choice). `hello {resumeToken}` inside that window restores the seat; afterwards
  * it answers `resume-failed`. Rounds: a scripted run with just enough abort logic to exercise
  * `round.aborted`, `busy` and `not-enough-peers` (see "Rounds"); the real rules belong to the
- * server repo.
+ * server repo. Rounds run over every Ready Peer or the `peers` subset of `round.request`, and a
+ * pair with a weak or missing Detection is dropped from the result (`dropped`) instead of
+ * aborting the Round, which aborts only when no pair remains.
  */
 import { computeDistanceMatrix, layout } from "@beep-beep/dsp";
 import {
@@ -15,6 +17,8 @@ import {
   type ChirpSpec,
   type ClientMessage,
   DEFAULT_CHIRP_SPEC,
+  type Detection,
+  type DroppedPair,
   type ErrorCode,
   encodeMessage,
   type Peer,
@@ -210,7 +214,8 @@ export function startFakeServer({
 
   // --- Rounds -----------------------------------------------------------------------------------
   // request -> start (arming) -> emit one Slot at a time -> stop (collecting) -> result. Aborts:
-  // a participant dropping, an arming or collecting timeout, a malformed Report, low Confidence.
+  // a participant dropping, an arming or collecting timeout, a malformed Report, or no pair left
+  // after dropping pairs with a low-Confidence or missing Detection.
 
   const later = (round: Round, ms: number, fn: () => void) => {
     const timer = setTimeout(() => {
@@ -228,12 +233,30 @@ export function startFakeServer({
     }
   };
 
-  const startRound = (ws: ServerWebSocket<Connection>, session: Session, peerId: PeerId) => {
+  const startRound = (
+    ws: ServerWebSocket<Connection>,
+    session: Session,
+    peerId: PeerId,
+    subset?: readonly PeerId[],
+  ) => {
     const me = session.members.find((m) => m.id === peerId);
     if (me?.role !== "peer")
       return fail(ws, "forbidden", "Observers can't request Rounds", "round.request");
     if (session.round) return fail(ws, "busy", "A Round is already running", "round.request");
-    const ready = session.members.filter((m) => m.status === "ready");
+    let ready = session.members.filter((m) => m.status === "ready");
+    if (subset) {
+      const wanted = new Set(subset);
+      for (const id of wanted) {
+        const member = session.members.find((m) => m.id === id);
+        if (member?.role !== "peer") {
+          return fail(ws, "peer-not-found", `No peer ${id} in this Session`, "round.request");
+        }
+      }
+      ready = ready.filter((m) => wanted.has(m.id));
+      if (ready.length < wanted.size) {
+        return fail(ws, "not-enough-peers", "A listed Peer isn't ready", "round.request");
+      }
+    }
     if (ready.length < 2)
       return fail(ws, "not-enough-peers", "Need 2 ready Peers", "round.request");
     const round: Round = {
@@ -281,31 +304,69 @@ export function startFakeServer({
   };
 
   const finishRound = (session: Session, round: Round) => {
-    const reports = round.participants.map((id) => round.reports.get(id) as Report);
-    for (const report of reports) {
-      const wrongCount =
-        report.detections.length !== round.participants.length ||
-        new Set(report.detections.map((d) => d.emitterId)).size !== report.detections.length;
-      if (wrongCount) return abortRound(session, "detection-count", report.peerId);
-      if (report.detections.some((d) => d.confidence < minConfidence)) {
-        return abortRound(session, "low-confidence", report.peerId);
+    const { participants } = round;
+    const reports: Report[] = [];
+    for (const id of participants) {
+      const report = round.reports.get(id) as Report;
+      const emitters = report.detections.map((d) => d.emitterId);
+      if (
+        new Set(emitters).size !== emitters.length ||
+        emitters.some((e) => !participants.includes(e))
+      ) {
+        return abortRound(session, "detection-count", id);
       }
+      reports.push(report);
     }
+    // A missing Detection counts as absent (Confidence 0 below) rather than aborting the Round.
+    const padded = reports.map((r) => ({
+      ...r,
+      detections: participants.map(
+        (e): Detection =>
+          r.detections.find((d) => d.emitterId === e) ?? {
+            emitterId: e,
+            sampleIndex: 0,
+            confidence: 0,
+          },
+      ),
+    }));
     const selfOffsetsCm = Object.fromEntries(
-      round.participants.map((id) => [
-        id,
-        session.members.find((m) => m.id === id)?.selfOffsetCm ?? 0,
-      ]),
+      participants.map((id) => [id, session.members.find((m) => m.id === id)?.selfOffsetCm ?? 0]),
     );
-    const matrix = computeDistanceMatrix({ order: round.participants, reports, selfOffsetsCm });
+    const matrix = computeDistanceMatrix({ order: participants, reports: padded, selfOffsetsCm });
     if (!matrix.ok) return abortRound(session, "detection-count", null);
+
+    // A pair needs four Detections: each Peer's of the other's Chirp and of its own.
+    const status = (peer: PeerId, emitter: PeerId) => {
+      const found = reports
+        .find((r) => r.peerId === peer)
+        ?.detections.find((d) => d.emitterId === emitter);
+      return found === undefined ? "missing" : found.confidence < minConfidence ? "low" : "ok";
+    };
+    const dropped: DroppedPair[] = [];
+    const distances = matrix.value.filter(({ a, b }) => {
+      const found = [status(a, b), status(b, a), status(a, a), status(b, b)];
+      if (found.every((f) => f === "ok")) return true;
+      dropped.push({
+        a,
+        b,
+        reason: found.includes("missing") ? "missing-detection" : "low-confidence",
+      });
+      return false;
+    });
+    if (distances.length === 0) {
+      const culprit = participants.find((p) => participants.some((e) => status(p, e) !== "ok"));
+      const missing = dropped.some((d) => d.reason === "missing-detection");
+      return abortRound(session, missing ? "detection-count" : "low-confidence", culprit ?? null);
+    }
     for (const t of round.timers) clearTimeout(t);
     session.round = null;
+    const connected = participants.filter((id) => distances.some((d) => d.a === id || d.b === id));
     const result = {
       roundId: round.roundId,
-      order: round.participants,
-      distances: matrix.value,
-      layout: layout(round.participants, matrix.value),
+      order: participants,
+      distances,
+      ...(dropped.length > 0 ? { dropped } : {}),
+      layout: layout(connected, distances),
       reports,
       completedAt: Date.now(),
     };
@@ -392,7 +453,7 @@ export function startFakeServer({
       }
       case "round.request": {
         if (!session) return fail(ws, "not-in-session", "Join a session first", type);
-        return startRound(ws, session, peerId);
+        return startRound(ws, session, peerId, message.peers);
       }
       case "round.armed": {
         const round = session?.round;

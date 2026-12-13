@@ -18,6 +18,7 @@ import {
 import { type AudioEngine, normalizeRecording } from "./audio";
 import { Emitter } from "./emitter";
 import type { Discontinuity } from "./mic-timeline";
+import { applyPairBias, type PairBiasTable, pairBiasKey } from "./pair-bias";
 import { type ReconnectPolicy, reconnectDelayMs, resolveReconnect } from "./reconnect";
 import { type MeasureOptions, measureRepeated, type RepeatedMeasureResult } from "./repeat";
 import { Transport, type WebSocketConstructor } from "./transport";
@@ -32,7 +33,9 @@ import {
   type CreateSessionOptions,
   DEFAULT_MAX_SELF_OFFSET_CM,
   type JoinSessionOptions,
+  type PairBiasCalibrateOptions,
   RoundAbortedError,
+  type SelfOffsetCalibrateOptions,
   type SessionEvents,
 } from "./types";
 import { webAudioEngine } from "./web-audio-engine";
@@ -66,6 +69,13 @@ export function createBeepBeepClient(
   const audio = deps.audio ?? webAudioEngine;
   const selfOffsetCm = options.selfOffsetCm ?? 0;
   const reconnect = resolveReconnect(options.reconnect);
+  // Shared by every Session of this client, and updated by `calibrate({ mode: "pair-bias" })`.
+  const pairBias: PairBiasTable = { ...options.pairBiasCm };
+  for (const [key, cm] of Object.entries(pairBias)) {
+    if (!Number.isFinite(cm)) {
+      throw new BeepBeepError("invalid-message", `pairBiasCm["${key}"] must be a finite number`);
+    }
+  }
   let sampleRate: number | null = null;
   let current: RealSession | null = null;
 
@@ -78,6 +88,7 @@ export function createBeepBeepClient(
         transport,
         welcome,
         selfOffsetCm,
+        pairBias,
         speedOfSound: options.speedOfSound,
         detection: options.detection,
         audio,
@@ -159,6 +170,8 @@ interface RealSessionInit {
   transport: Transport;
   welcome: Welcome;
   selfOffsetCm: number;
+  /** Mutable table shared with the client that created the Session. */
+  pairBias: PairBiasTable;
   speedOfSound: number | undefined;
   detection: Partial<DetectOptions> | undefined;
   audio: AudioEngine;
@@ -260,16 +273,21 @@ class RealSession implements BeepBeepSession {
     this.transport.send({ type: "peer.ready", sampleRate, selfOffsetCm: this.selfOffset });
   }
 
+  pairBiasCm(): Record<string, number> {
+    return { ...this.init.pairBias };
+  }
+
   /**
-   * Asks the server for a Round and waits for its outcome. While the Round runs, this device
-   * records, plays its Chirp in its Slot and reports its Detections (see `handleRound`).
+   * Asks the server for a Round (over `options.peers` if given) and waits for its outcome. While
+   * the Round runs, this device records, plays its Chirp in its Slot and reports its Detections
+   * (see `handleRound`).
    */
   measure(): Promise<RoundResult>;
   measure(options: MeasureOptions): Promise<RepeatedMeasureResult>;
   measure(options?: MeasureOptions): Promise<RoundResult | RepeatedMeasureResult> {
     if (options === undefined) return this.measureOnce();
     return measureRepeated(options, {
-      runRound: () => this.measureOnce(),
+      runRound: () => this.measureOnce(options.peers),
       idle: () => this.idle(),
     });
   }
@@ -290,7 +308,7 @@ class RealSession implements BeepBeepSession {
     });
   }
 
-  private measureOnce(): Promise<RoundResult> {
+  private measureOnce(peers?: readonly PeerId[]): Promise<RoundResult> {
     if (this.connection !== "connected") {
       return Promise.reject(new BeepBeepError("internal", `Not connected (${this.connection})`));
     }
@@ -300,7 +318,11 @@ class RealSession implements BeepBeepSession {
     return new Promise((resolve, reject) => {
       this.measuring = { resolve, reject };
       try {
-        this.transport.send({ type: "round.request" });
+        this.transport.send(
+          peers === undefined
+            ? { type: "round.request" }
+            : { type: "round.request", peers: [...peers] },
+        );
       } catch (err) {
         this.measuring = null;
         reject(err);
@@ -309,15 +331,26 @@ class RealSession implements BeepBeepSession {
   }
 
   /**
-   * Run a Round with `peerId` `knownDistanceCm` away, solve this Peer's Self-offset from it,
-   * keep it for this client and re-announce it with `peer.ready` so the server applies it to all
-   * later Pair Distances.
+   * Run Rounds over this Peer and `peerId` only, `knownDistanceCm` apart, and solve from them
+   * either this Peer's Self-offset (default; kept for this client and re-announced with
+   * `peer.ready` so the server applies it to all later Pair Distances) or, with
+   * `mode: "pair-bias"`, the signed correction of this pair (kept in this client only).
    */
+  calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options: PairBiasCalibrateOptions,
+  ): Promise<{ pairBiasCm: number }>;
+  calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options?: SelfOffsetCalibrateOptions,
+  ): Promise<{ selfOffsetCm: number }>;
   async calibrate(
     peerId: PeerId,
     knownDistanceCm: number,
     options: CalibrateOptions = {},
-  ): Promise<{ selfOffsetCm: number }> {
+  ): Promise<{ selfOffsetCm: number } | { pairBiasCm: number }> {
     if (this.self.role !== "peer") {
       throw new BeepBeepError("forbidden", "Observers can't calibrate");
     }
@@ -329,32 +362,43 @@ class RealSession implements BeepBeepSession {
     if (!Number.isFinite(knownDistanceCm) || knownDistanceCm <= 0) {
       throw new BeepBeepError("invalid-message", "knownDistanceCm must be a positive number");
     }
+    const mode = options.mode ?? "self-offset";
     const sampleRate = this.sampleRate;
-    if (sampleRate === null) {
+    if (mode === "self-offset" && sampleRate === null) {
       throw new BeepBeepError("internal", "Call unlockAudio() before calibrating");
     }
-    const result = await this.measure(options);
+    // Only the two devices take part, so a device that can't hear one of them can't break this.
+    const result = await this.measure({ ...options, peers: [this.selfId, peerId] });
     const pair = result.pairs.find(
       (p) => (p.a === this.selfId && p.b === peerId) || (p.a === peerId && p.b === this.selfId),
     );
     if (!pair || pair.cm === null) {
       throw new BeepBeepError(
         "internal",
-        `Could not solve the Self-offset: the Rounds disagree (${pair?.agreeing ?? 0} of ${pair?.rounds ?? 0} agree)`,
+        `Could not solve the ${mode === "pair-bias" ? "pair bias" : "Self-offset"}: the Rounds disagree (${pair?.agreeing ?? 0} of ${pair?.rounds ?? 0} agree)`,
       );
+    }
+    // The result already includes the bias this pair had; take it out to get the raw distance.
+    const key = pairBiasKey(this.selfId, peerId);
+    const previousBias = this.init.pairBias[key] ?? 0;
+    if (mode === "pair-bias") {
+      const pairBiasCm = knownDistanceCm - (pair.cm - previousBias);
+      this.init.pairBias[key] = pairBiasCm;
+      return { pairBiasCm };
     }
     // The server's distance used the Self-offset announced before the Rounds. D moves by half of
     // any change in this Peer's offset, so reaching the known distance needs twice the error.
-    const solved = { value: this.self.selfOffsetCm + 2 * (knownDistanceCm - pair.cm) };
+    const measuredCm = pair.cm - previousBias;
+    const solved = { value: this.self.selfOffsetCm + 2 * (knownDistanceCm - measuredCm) };
     const max = options.maxSelfOffsetCm ?? DEFAULT_MAX_SELF_OFFSET_CM;
     if (!(solved.value >= 0 && solved.value <= max)) {
       // A real Self-offset is the speaker-to-mic distance of one device: a few cm on a phone,
       // up to ~30 cm on a laptop. Anything else means the measurement was off (devices moved,
       // wrong known distance, a misdetection), so don't store or announce it.
-      throw new CalibrationError(solved.value, pair.cm, knownDistanceCm, max);
+      throw new CalibrationError(solved.value, measuredCm, knownDistanceCm, max);
     }
     this.selfOffset = solved.value;
-    this.markReady(sampleRate);
+    this.markReady(sampleRate as number);
     await this.announced(solved.value);
     return { selfOffsetCm: this.selfOffset };
   }
@@ -413,12 +457,14 @@ class RealSession implements BeepBeepSession {
       case "round.stop":
         this.handleRound(message);
         return;
-      case "round.result":
+      case "round.result": {
         this.endActiveRound();
-        this.events.emit("round", message.result);
-        this.measuring?.resolve(message.result);
+        const result = applyPairBias(message.result, this.init.pairBias);
+        this.events.emit("round", result);
+        this.measuring?.resolve(result);
         this.measuring = null;
         return;
+      }
       case "round.aborted": {
         this.endActiveRound();
         this.events.emit("aborted", message);

@@ -13,6 +13,8 @@ export interface SimulatedDeviceOptions {
   noiseStd?: number;
   /** A muted device plays nothing, so nobody hears its Chirp. Can be changed between Rounds. */
   muted?: boolean;
+  /** A deaf device records only its own Chirp, like a mic that can't pick up the band. Can be changed between Rounds. */
+  deaf?: boolean;
   /**
    * Called with the 0-based number of each recording this device makes. Returns extra path cm to
    * add to every Chirp it hears from other devices in that recording: a reflection picked instead
@@ -57,6 +59,9 @@ export class SimulatedRoom {
 export class SimulatedDevice implements AudioEngine {
   private startedAt: number | null = null;
   muted: boolean;
+  deaf: boolean;
+  /** Devices whose Chirps this device can't hear (in addition to all, while `deaf`). */
+  readonly deafTo = new Set<SimulatedDevice>();
   private recordings = 0;
   private chirps = 0;
 
@@ -67,6 +72,7 @@ export class SimulatedDevice implements AudioEngine {
     private readonly emissions: Emission[],
   ) {
     this.muted = options.muted ?? false;
+    this.deaf = options.deaf ?? false;
   }
 
   get sampleRate(): number {
@@ -101,6 +107,7 @@ export class SimulatedDevice implements AudioEngine {
     const reflectionCm = this.options.reflectionCm?.(recordingNumber) ?? 0;
     const chirps = this.emissions
       .filter((e) => e.at >= startedAt && e.at <= stoppedAt)
+      .filter((e) => e.device === this || !(this.deaf || this.deafTo.has(e.device)))
       .map((e) => {
         const cm =
           e.device === this ? this.selfOffsetCm : distanceCm(e.device, this) + reflectionCm;

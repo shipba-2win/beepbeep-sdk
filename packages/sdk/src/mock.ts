@@ -3,6 +3,7 @@ import {
   type ChirpSpec,
   DEFAULT_CHIRP_SPEC,
   type Detection,
+  type DroppedPair,
   type PairDistance,
   type Peer,
   type PeerId,
@@ -17,6 +18,7 @@ import {
   SessionCode,
 } from "@beep-beep/protocol";
 import { Emitter } from "./emitter";
+import { applyPairBias, type PairBiasTable, pairBiasKey } from "./pair-bias";
 import { type MeasureOptions, measureRepeated, type RepeatedMeasureResult } from "./repeat";
 import {
   type BeepBeepClient,
@@ -28,7 +30,9 @@ import {
   type CreateSessionOptions,
   DEFAULT_MAX_SELF_OFFSET_CM,
   type JoinSessionOptions,
+  type PairBiasCalibrateOptions,
   RoundAbortedError,
+  type SelfOffsetCalibrateOptions,
   type SessionEvents,
 } from "./types";
 
@@ -49,6 +53,8 @@ export interface MockClientOptions {
   speedOfSound?: number;
   /** This device's Self-offset in cm. Default 0. */
   selfOffsetCm?: number;
+  /** Pair bias in cm, as for the real client's `pairBiasCm` option. Default none. */
+  pairBiasCm?: Record<string, number>;
   /**
    * Make `join` reject with `session-not-found` for codes this mock never created, like a real
    * server. Default false: any well-formed code joins, so demos can hard-code one.
@@ -68,6 +74,12 @@ export interface MockControls {
   movePeer(peerId: PeerId, x: number, y: number): void;
   /** Current true positions in cm, keyed by Peer id. */
   positions(): Record<PeerId, { x: number; y: number }>;
+  /**
+   * A deaf Peer can't hear any Chirp but its own: its Detections of the others are noise, so
+   * the server rule drops every pair involving it (`low-confidence`) and the Round aborts only
+   * if no pair remains. `deaf` defaults to true; pass false to restore it.
+   */
+  setDeaf(peerId: PeerId, deaf?: boolean): void;
   /** Simulate a connection drop lasting `ms`. A running Round aborts with `peer-dropped`. */
   dropConnection(ms: number): void;
 }
@@ -97,6 +109,7 @@ export function createMockClient(options: MockClientOptions = {}): MockBeepBeepC
   let audioUnlocked = false;
   let session: MockSession | null = null;
   const createdCodes = new Set<SessionCode>();
+  const pairBias: PairBiasTable = { ...options.pairBiasCm };
   const pendingAborts: { reason: AbortReason; peerId: PeerId | null }[] = [];
 
   const randomPosition = () => ({ x: rand() * cfg.roomCm, y: rand() * cfg.roomCm });
@@ -114,9 +127,19 @@ export function createMockClient(options: MockClientOptions = {}): MockBeepBeepC
       sampleRate: role === "peer" && audioUnlocked ? 48_000 : null,
       selfOffsetCm: cfg.selfOffsetCm,
     };
-    session = new MockSession(code, chirp, self, randomPosition(), cfg, rand, pendingAborts, () => {
-      session = null;
-    });
+    session = new MockSession(
+      code,
+      chirp,
+      self,
+      randomPosition(),
+      cfg,
+      rand,
+      pendingAborts,
+      pairBias,
+      () => {
+        session = null;
+      },
+    );
     for (let i = 0; i < cfg.otherPeers; i++) controls.addPeer();
     return session;
   };
@@ -144,6 +167,7 @@ export function createMockClient(options: MockClientOptions = {}): MockBeepBeepC
     removePeer: (peerId) => requireSession().removeMember(peerId),
     movePeer: (peerId, x, y) => requireSession().move(peerId, x, y),
     positions: () => requireSession().positionsSnapshot(),
+    setDeaf: (peerId, deaf = true) => requireSession().setDeaf(peerId, deaf),
     dropConnection: (ms) => requireSession().drop(ms),
   };
 
@@ -180,6 +204,7 @@ class MockSession implements BeepBeepSession {
   private members: Peer[];
   private readonly pos = new Map<PeerId, { x: number; y: number }>();
   private roundCounter = 0;
+  private readonly deaf = new Set<PeerId>();
   private abortCurrent: ((a: RoundAborted) => void) | null = null;
   connection: ConnectionState = "connected";
   roundPhase: RoundPhase | "idle" = "idle";
@@ -192,6 +217,7 @@ class MockSession implements BeepBeepSession {
     private readonly cfg: MockConfig,
     private readonly rand: () => number,
     private readonly pendingAborts: { reason: AbortReason; peerId: PeerId | null }[],
+    private readonly pairBias: PairBiasTable,
     private readonly onClose: () => void,
   ) {
     this.members = [selfPeer];
@@ -238,6 +264,16 @@ class MockSession implements BeepBeepSession {
     return Object.fromEntries([...this.pos].map(([id, p]) => [id, { ...p }]));
   }
 
+  setDeaf(peerId: PeerId, deaf: boolean) {
+    if (!this.pos.has(peerId)) throw new BeepBeepError("peer-not-found", `No peer ${peerId}`);
+    if (deaf) this.deaf.add(peerId);
+    else this.deaf.delete(peerId);
+  }
+
+  pairBiasCm(): Record<string, number> {
+    return { ...this.pairBias };
+  }
+
   markSelfReady() {
     if (this.selfPeer.role !== "peer") return;
     this.updateSelf({ status: "ready", sampleRate: 48_000 });
@@ -262,19 +298,18 @@ class MockSession implements BeepBeepSession {
   async measure(options?: MeasureOptions): Promise<RoundResult | RepeatedMeasureResult> {
     if (options === undefined) return this.measureOnce();
     return measureRepeated(options, {
-      runRound: () => this.measureOnce(),
+      runRound: () => this.measureOnce(options.peers),
       idle: async () => {},
     });
   }
 
-  private async measureOnce(): Promise<RoundResult> {
+  private async measureOnce(peers?: readonly PeerId[]): Promise<RoundResult> {
     if (this.connection !== "connected") throw new BeepBeepError("internal", "Not connected");
     if (this.selfPeer.role !== "peer") {
       throw new BeepBeepError("forbidden", "Observers can't request Rounds");
     }
     if (this.roundPhase !== "idle") throw new BeepBeepError("busy", "A Round is already running");
-    const order = this.members.filter((p) => p.role === "peer" && p.status === "ready");
-    if (order.length < 2) throw new BeepBeepError("not-enough-peers", "Need 2 Ready Peers");
+    const order = this.participants(peers);
 
     const roundId = `r_${(++this.roundCounter).toString().padStart(4, "0")}`;
     const planned = this.pendingAborts.shift();
@@ -306,7 +341,17 @@ class MockSession implements BeepBeepSession {
           this.abortCurrent?.({ roundId, reason: planned.reason, peerId: planned.peerId });
           return;
         }
-        const result = this.simulateRound(roundId, order);
+        const simulated = this.simulateRound(roundId, order);
+        if (simulated.distances.length === 0) {
+          const deafPeer = order.find((p) => this.deaf.has(p.id));
+          this.abortCurrent?.({
+            roundId,
+            reason: "low-confidence",
+            peerId: deafPeer?.id ?? null,
+          });
+          return;
+        }
+        const result = applyPairBias(simulated, this.pairBias);
         finish();
         this.events.emit("round", result);
         resolve(result);
@@ -314,13 +359,27 @@ class MockSession implements BeepBeepSession {
     });
   }
 
-  async calibrate(peerId: PeerId, knownDistanceCm: number, options: CalibrateOptions = {}) {
+  calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options: PairBiasCalibrateOptions,
+  ): Promise<{ pairBiasCm: number }>;
+  calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options?: SelfOffsetCalibrateOptions,
+  ): Promise<{ selfOffsetCm: number }>;
+  async calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options: CalibrateOptions = {},
+  ): Promise<{ selfOffsetCm: number } | { pairBiasCm: number }> {
     if (this.selfPeer.role !== "peer")
       throw new BeepBeepError("forbidden", "Observers can't calibrate");
     if (peerId === this.selfPeer.id || !this.members.some((p) => p.id === peerId)) {
       throw new BeepBeepError("peer-not-found", `No other peer ${peerId}`);
     }
-    const result = await this.measure(options);
+    const result = await this.measure({ ...options, peers: [this.selfPeer.id, peerId] });
     const pair = result.pairs.find(
       (d) =>
         (d.a === peerId || d.b === peerId) &&
@@ -328,11 +387,20 @@ class MockSession implements BeepBeepSession {
     );
     if (!pair) throw new BeepBeepError("peer-not-found", `Peer ${peerId} wasn't in the Round`);
     if (pair.cm === null) throw new BeepBeepError("internal", "The Rounds disagree on this pair");
+    // The result includes this pair's current bias; take it out to get the raw distance.
+    const key = pairBiasKey(this.selfPeer.id, peerId);
+    const previousBias = this.pairBias[key] ?? 0;
+    const measuredCm = pair.cm - previousBias;
+    if (options.mode === "pair-bias") {
+      const pairBiasCm = knownDistanceCm - measuredCm;
+      this.pairBias[key] = pairBiasCm;
+      return { pairBiasCm };
+    }
     // D = base + (offSelf + offPeer) / 2, so moving D by Δ needs offSelf to move by 2Δ.
-    const selfOffsetCm = this.selfPeer.selfOffsetCm + 2 * (knownDistanceCm - pair.cm);
+    const selfOffsetCm = this.selfPeer.selfOffsetCm + 2 * (knownDistanceCm - measuredCm);
     const max = options.maxSelfOffsetCm ?? DEFAULT_MAX_SELF_OFFSET_CM;
     if (!(selfOffsetCm >= 0 && selfOffsetCm <= max)) {
-      throw new CalibrationError(selfOffsetCm, pair.cm, knownDistanceCm, max);
+      throw new CalibrationError(selfOffsetCm, measuredCm, knownDistanceCm, max);
     }
     this.updateSelf({ selfOffsetCm: round1(selfOffsetCm) });
     return { selfOffsetCm: this.selfPeer.selfOffsetCm };
@@ -350,6 +418,27 @@ class MockSession implements BeepBeepSession {
   }
 
   // --- internals ------------------------------------------------------------
+
+  /** The Peers a Round runs over: every Ready Peer, or the requested subset (same checks as the server). */
+  private participants(peers?: readonly PeerId[]): Peer[] {
+    const ready = this.members.filter((p) => p.role === "peer" && p.status === "ready");
+    if (peers === undefined) {
+      if (ready.length < 2) throw new BeepBeepError("not-enough-peers", "Need 2 Ready Peers");
+      return ready;
+    }
+    const wanted = new Set(peers);
+    for (const id of wanted) {
+      const member = this.members.find((p) => p.id === id);
+      if (member?.role !== "peer") {
+        throw new BeepBeepError("peer-not-found", `No peer ${id} in this Session`);
+      }
+    }
+    const order = ready.filter((p) => wanted.has(p.id));
+    if (order.length < wanted.size || order.length < 2) {
+      throw new BeepBeepError("not-enough-peers", "Need 2 distinct Ready Peers");
+    }
+    return order;
+  }
 
   /**
    * Builds Reports the way real Peers would see them (each with its own recording start and
@@ -376,7 +465,11 @@ class MockSession implements BeepBeepSession {
           emitterId: em.id,
           sampleIndex: round2(Math.max(0, t * sr + gaussian(this.rand) * sigma)),
           confidence: round2(
-            em.id === rec.id ? 0.97 + this.rand() * 0.03 : 0.85 + this.rand() * 0.14,
+            em.id === rec.id
+              ? 0.97 + this.rand() * 0.03
+              : this.deaf.has(rec.id)
+                ? this.rand() * 0.2
+                : 0.85 + this.rand() * 0.14,
           ),
         };
       });
@@ -393,10 +486,15 @@ class MockSession implements BeepBeepSession {
         ?.confidence ?? 0;
 
     const distances: PairDistance[] = [];
+    const dropped: DroppedPair[] = [];
     for (let i = 0; i < order.length; i++) {
       for (let j = i + 1; j < order.length; j++) {
         const a = order[i] as Peer;
         const b = order[j] as Peer;
+        if (this.deaf.has(a.id) || this.deaf.has(b.id)) {
+          dropped.push({ a: a.id, b: b.id, reason: "low-confidence" });
+          continue;
+        }
         const intervalA = seconds(a.id, b.id) - seconds(a.id, a.id);
         const intervalB = seconds(b.id, b.id) - seconds(b.id, a.id);
         const cm = (c / 2) * (intervalA - intervalB) + (a.selfOffsetCm + b.selfOffsetCm) / 2;
@@ -412,7 +510,10 @@ class MockSession implements BeepBeepSession {
       roundId,
       order: order.map((p) => p.id),
       distances,
-      layout: this.layoutOf(order.map((p) => p.id)),
+      ...(dropped.length > 0 ? { dropped } : {}),
+      layout: this.layoutOf(
+        order.map((p) => p.id).filter((id) => distances.some((d) => d.a === id || d.b === id)),
+      ),
       reports,
       completedAt: Date.now(),
     };

@@ -140,7 +140,9 @@ describe("a Round end to end against the fake server", () => {
       session.on("aborted", (e) => told.get(name)?.push(e));
     }
 
-    c.device.muted = true; // nobody hears C's Chirp, so the Detections are noise
+    // Nobody hears B's or C's Chirp, so every pair misses a Detection and none is left.
+    b.device.muted = true;
+    c.device.muted = true;
     const error = await a.session.measure().then(
       () => null,
       (e: unknown) => e,
@@ -152,6 +154,7 @@ describe("a Round end to end against the fake server", () => {
     for (const events of told.values()) expect(events[0]?.reason).toBe("low-confidence");
     await waitFor(() => a.session.roundPhase === "idle", "Round cleared");
 
+    b.device.muted = false;
     c.device.muted = false;
     const result = await a.session.measure();
     expect(result.distances).toHaveLength(3);
