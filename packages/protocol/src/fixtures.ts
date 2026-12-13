@@ -12,7 +12,8 @@ import type { ClientMessageInput, ServerMessage, SessionState } from "./messages
  *
  * The Round is geometrically consistent: laptop at (0, 0), Pixel at (120, 0) and iPhone at
  * (40, 90) in cm, speed of sound 343 m/s, zero Self-offsets, Slots 500 ms apart. Applying the
- * BeepBeep formula to `roundResult.reports` gives `roundResult.distances`.
+ * BeepBeep formula to `roundResult.reports` gives `roundResult.distances`, and
+ * `roundResult.layout` is the true geometry in the Layout frame.
  */
 
 export const peers = {
@@ -69,6 +70,11 @@ export const roundResult: RoundResult = {
     { a: "p_laptop", b: "p_pixel", cm: 120.0, confidence: 0.97 },
     { a: "p_laptop", b: "p_iphone", cm: 98.5, confidence: 0.91 },
     { a: "p_pixel", b: "p_iphone", cm: 120.4, confidence: 0.89 },
+  ],
+  layout: [
+    { peerId: "p_laptop", x: 0, y: 0 },
+    { peerId: "p_pixel", x: 120.0, y: 0 },
+    { peerId: "p_iphone", x: 40.0, y: 90.0 },
   ],
   reports: [
     {

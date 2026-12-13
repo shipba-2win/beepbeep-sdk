@@ -34,8 +34,11 @@ button.onclick = async () => {
 
   const result = await session.measure();
   // result.distances: [{ a: "p_...", b: "p_...", cm: 118.3, confidence: 0.94 }, ...]
+  // result.layout (3+ Peers, else null): [{ peerId: "p_...", x: 0, y: 0 }, { peerId, x: 118.3, y: 0 }, ...]
 };
 ```
+
+`result.layout` is a relative map in cm: the first Peer in `result.order` is at (0, 0), the second on the +x axis, and the first Peer off that axis has y > 0. It has no compass direction, so rotate or mirror it in your UI if you need to. In the mock it is the true geometry in that frame.
 
 ### Mock options and controls
 
@@ -69,12 +72,12 @@ Errors are `BeepBeepError` (with `code`: `busy`, `not-enough-peers`, `forbidden`
 
 ## Types and fixtures
 
-Everything from `@beepbeep/protocol` is re-exported: zod schemas and types (`Peer`, `ChirpSpec`, `RoundResult`, `PairDistance`, `Report`, `Detection`, `SessionState`, every wire message), `DEFAULT_CHIRP_SPEC`, `NEAR_ULTRASONIC_CHIRP_SPEC`, `ENDPOINTS`, and `fixtures`:
+Everything from `@beepbeep/protocol` is re-exported: zod schemas and types (`Peer`, `ChirpSpec`, `RoundResult`, `PairDistance`, `Position`, `Report`, `Detection`, `SessionState`, every wire message), `DEFAULT_CHIRP_SPEC`, `NEAR_ULTRASONIC_CHIRP_SPEC`, `ENDPOINTS`, and `fixtures`:
 
 ```ts
 import { fixtures } from "@beepbeep/sdk";
 fixtures.sessionState; // 3 Peers + 1 Observer
-fixtures.roundResult; // consistent 3-Peer Round (reports + distances)
+fixtures.roundResult; // consistent 3-Peer Round (reports + distances + layout)
 fixtures.roundAborted;
 fixtures.serverMessages; // one example of every server -> client message
 fixtures.clientMessages; // one example of every client -> server message

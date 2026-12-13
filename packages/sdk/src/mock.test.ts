@@ -60,6 +60,39 @@ describe("createMockClient", () => {
     }
   });
 
+  test("measure returns a Layout in the relative frame that matches the true geometry", async () => {
+    const client = createMockClient({ ...fast, otherPeers: 3, noiseCm: 0 });
+    await client.unlockAudio();
+    const session = await client.create({ name: "Laptop" });
+    const result = await session.measure();
+
+    const layout = result.layout;
+    if (!layout) throw new Error("expected a layout for 4 peers");
+    expect(layout.map((p) => p.peerId)).toEqual(result.order);
+    expect(layout[0]).toMatchObject({ x: 0, y: 0 });
+    expect(layout[1]?.y).toBe(0);
+    expect(layout[1]?.x).toBeGreaterThan(0);
+    expect(layout[2]?.y).toBeGreaterThan(0);
+
+    const truth = client.simulate.positions();
+    for (let i = 0; i < layout.length; i++) {
+      for (let j = i + 1; j < layout.length; j++) {
+        const [p, q] = [layout[i], layout[j]];
+        const [tp, tq] = [truth[p?.peerId ?? ""], truth[q?.peerId ?? ""]];
+        if (!p || !q || !tp || !tq) throw new Error("unknown peer");
+        const got = Math.hypot(p.x - q.x, p.y - q.y);
+        expect(Math.abs(got - Math.hypot(tp.x - tq.x, tp.y - tq.y))).toBeLessThan(0.5);
+      }
+    }
+  });
+
+  test("layout is null with only 2 Peers", async () => {
+    const client = createMockClient({ ...fast, otherPeers: 1 });
+    await client.unlockAudio();
+    const session = await client.create({ name: "Laptop" });
+    expect((await session.measure()).layout).toBeNull();
+  });
+
   test("movePeer changes the measured distance", async () => {
     const client = createMockClient({ ...fast, otherPeers: 1, noiseCm: 0 });
     await client.unlockAudio();

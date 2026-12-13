@@ -7,6 +7,7 @@ import {
   type Peer,
   type PeerId,
   type PeerRole,
+  type Position,
   type Report,
   type RoundAborted,
   type RoundPhase,
@@ -379,7 +380,41 @@ class MockSession implements BeepBeepSession {
         });
       }
     }
-    return { roundId, order: order.map((p) => p.id), distances, reports, completedAt: Date.now() };
+    return {
+      roundId,
+      order: order.map((p) => p.id),
+      distances,
+      layout: this.layoutOf(order.map((p) => p.id)),
+      reports,
+      completedAt: Date.now(),
+    };
+  }
+
+  /**
+   * True positions moved into the Layout frame (`order[0]` at the origin, `order[1]` on +x,
+   * first off-axis Peer at y > 0). The real solver (MDS from the Distance Matrix) lives in
+   * @beepbeep/dsp; the mock only has to return the same shape and frame.
+   */
+  private layoutOf(order: PeerId[]): Position[] | null {
+    if (order.length < 3) return null;
+    const pts = order.map((id) => this.pos.get(id) ?? { x: 0, y: 0 });
+    const origin = pts[0] as { x: number; y: number };
+    const axis = pts[1] as { x: number; y: number };
+    const angle = Math.atan2(axis.y - origin.y, axis.x - origin.x);
+    const cos = Math.cos(-angle);
+    const sin = Math.sin(-angle);
+    const rotated = pts.map(({ x, y }) => {
+      const dx = x - origin.x;
+      const dy = y - origin.y;
+      return { x: dx * cos - dy * sin, y: dx * sin + dy * cos };
+    });
+    const flip = (rotated.find((p) => Math.abs(p.y) > 1e-6)?.y ?? 1) < 0 ? -1 : 1;
+    // `+ 0` turns -0 into 0 so results compare and serialize cleanly.
+    return order.map((peerId, i) => ({
+      peerId,
+      x: round1(rotated[i]?.x ?? 0) + 0,
+      y: round1(flip * (rotated[i]?.y ?? 0)) + 0,
+    }));
   }
 
   private currentRoundId() {

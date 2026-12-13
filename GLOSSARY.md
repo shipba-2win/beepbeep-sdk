@@ -69,3 +69,7 @@ The estimated distance between two **Peers** from one **Round**, with its **Conf
 
 **Distance Matrix**:
 All **Pair Distances** of a **Round**.
+
+**Layout**:
+Relative 2D positions of a **Round**'s **Peers**, derived from its **Distance Matrix**, in a frame fixed by the **Order** (first Peer at the origin, second on the +x axis, first Peer off that axis at y > 0). Only exists for 3 or more Peers.
+_Avoid_: Map, coordinates, location

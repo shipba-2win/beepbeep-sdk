@@ -46,6 +46,18 @@ describe("fixtures", () => {
       expect((c / 2) * (intervalA - intervalB)).toBeCloseTo(cm, 0);
     }
   });
+
+  test("round fixture layout reproduces its distances", () => {
+    const { layout, distances } = fixtures.roundResult;
+    const at = (id: string) => {
+      const p = layout?.find((x) => x.peerId === id);
+      if (!p) throw new Error("missing position");
+      return p;
+    };
+    for (const { a, b, cm } of distances) {
+      expect(Math.hypot(at(a).x - at(b).x, at(a).y - at(b).y)).toBeCloseTo(cm, 0);
+    }
+  });
 });
 
 describe("client message parsing", () => {

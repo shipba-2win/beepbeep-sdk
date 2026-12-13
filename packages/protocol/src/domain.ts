@@ -127,6 +127,14 @@ export const PairDistance = z.object({
 });
 export type PairDistance = z.infer<typeof PairDistance>;
 
+/** Where one Peer sits in a Round's Layout, in cm. */
+export const Position = z.object({
+  peerId: PeerId,
+  x: z.number(),
+  y: z.number(),
+});
+export type Position = z.infer<typeof Position>;
+
 /** Phase of the Round currently running in a Session. */
 export const RoundPhase = z.enum(["arming", "emitting", "collecting"]);
 export type RoundPhase = z.infer<typeof RoundPhase>;
@@ -137,6 +145,12 @@ export const RoundResult = z.object({
   order: z.array(PeerId).min(2),
   /** Distance Matrix: one entry per unordered pair of Peers in `order`. */
   distances: z.array(PairDistance),
+  /**
+   * Layout: one Position per Peer in `order`, derived from `distances`, or null with fewer than
+   * 3 Peers. Relative frame: `order[0]` at (0, 0), `order[1]` on the +x axis, and the first
+   * Peer off that axis has y > 0. It says nothing about the room's absolute orientation.
+   */
+  layout: z.array(Position).nullable(),
   /** Raw Reports the distances were computed from (for monitoring/debugging). */
   reports: z.array(Report),
   /** Server time the Round completed, ms since epoch. */
