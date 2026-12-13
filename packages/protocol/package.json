@@ -1,6 +1,6 @@
 {
   "name": "@beep-beep/protocol",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Wire protocol (zod schemas, types, fixtures) for BeepBeep acoustic ranging.",
   "keywords": [
     "acoustic-ranging",

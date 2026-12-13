@@ -1,6 +1,6 @@
 {
   "name": "@beep-beep/sdk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Browser client for BeepBeep acoustic ranging: real and mock clients over Web Audio.",
   "keywords": [
     "acoustic-ranging",
