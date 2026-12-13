@@ -13,6 +13,14 @@ export interface SimulatedDeviceOptions {
   noiseStd?: number;
   /** A muted device plays nothing, so nobody hears its Chirp. Can be changed between Rounds. */
   muted?: boolean;
+  /**
+   * Called with the 0-based number of each recording this device makes. Returns extra path cm to
+   * add to every Chirp it hears from other devices in that recording: a reflection picked instead
+   * of the direct path. A pair's distance then grows by half of it. Default none.
+   */
+  reflectionCm?: (recording: number) => number;
+  /** Called with the 0-based number of each Chirp this device plays; true plays nothing. */
+  mutedWhen?: (chirp: number) => boolean;
 }
 
 interface Emission {
@@ -43,6 +51,8 @@ export class SimulatedRoom {
 export class SimulatedDevice implements AudioEngine {
   private startedAt: number | null = null;
   muted: boolean;
+  private recordings = 0;
+  private chirps = 0;
 
   constructor(
     private readonly room: SimulatedRoom,
@@ -71,7 +81,8 @@ export class SimulatedDevice implements AudioEngine {
 
   async playChirp(spec: ChirpSpec) {
     this.room.spec = spec;
-    if (!this.muted) this.emissions.push({ device: this, at: performance.now() });
+    const muted = this.muted || (this.options.mutedWhen?.(this.chirps++) ?? false);
+    if (!muted) this.emissions.push({ device: this, at: performance.now() });
   }
 
   async stopRecording(): Promise<Float32Array> {
@@ -80,10 +91,12 @@ export class SimulatedDevice implements AudioEngine {
     this.startedAt = null;
     const stoppedAt = performance.now();
     const rate = this.sampleRate;
+    const reflectionCm = this.options.reflectionCm?.(this.recordings++) ?? 0;
     const chirps = this.emissions
       .filter((e) => e.at >= startedAt && e.at <= stoppedAt)
       .map((e) => {
-        const cm = e.device === this ? this.selfOffsetCm : distanceCm(e.device, this);
+        const cm =
+          e.device === this ? this.selfOffsetCm : distanceCm(e.device, this) + reflectionCm;
         const seconds = (e.at - startedAt) / 1000 + cm / 100 / this.room.speedOfSound;
         return { delaySamples: seconds * rate, gain: 1 / (1 + cm / 100) };
       });

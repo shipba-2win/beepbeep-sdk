@@ -1,4 +1,7 @@
 export { chirpLength, generateChirp } from "./chirp";
+export type { CombinedPairDistance, CombineOptions } from "./combine";
+export { combineDistances, DEFAULT_AGREEMENT_TOLERANCE_CM, DEFAULT_MIN_AGREEING } from "./combine";
+
 export type { ChirpHit, DetectOptions } from "./detect";
 export { detectChirps } from "./detect";
 export * from "./distance";
