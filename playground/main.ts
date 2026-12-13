@@ -26,9 +26,17 @@ const buttons = {
 };
 
 // Default is the playground's own /ws relay (same origin, wss), which forwards to SERVER_URL.
-// The URL is remembered per browser.
+// The URL is remembered per browser, except a saved ws:// URL, which an HTTPS page can't use.
 const defaultUrl = `wss://${location.host}/ws`;
-serverUrl.value = localStorage.getItem("bb.serverUrl") ?? defaultUrl;
+const savedUrl = localStorage.getItem("bb.serverUrl");
+serverUrl.value = savedUrl && !isBlockedUrl(savedUrl) ? savedUrl : defaultUrl;
+
+// Browsers block ws:// from an HTTPS page (mixed content), except to localhost.
+function isBlockedUrl(url: string): boolean {
+  if (location.protocol !== "https:" || !url.startsWith("ws://")) return false;
+  const host = url.slice("ws://".length).split(/[/:]/)[0];
+  return host !== "localhost" && host !== "127.0.0.1";
+}
 nameInput.value =
   localStorage.getItem("bb.name") ?? `device-${Math.floor(Math.random() * 900 + 100)}`;
 
@@ -67,7 +75,16 @@ function renderButtons(): void {
 }
 
 function getClient() {
-  const url = serverUrl.value.trim();
+  let url = serverUrl.value.trim();
+  if (isBlockedUrl(url)) {
+    log("server URL changed", {
+      from: url,
+      to: defaultUrl,
+      why: "this page is HTTPS, so the browser blocks ws://. Use the playground relay (wss) instead.",
+    });
+    url = defaultUrl;
+    serverUrl.value = url;
+  }
   localStorage.setItem("bb.serverUrl", url);
   if (!client || clientUrl !== url) {
     client = createBeepBeepClient({ serverUrl: url });
