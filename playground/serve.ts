@@ -60,7 +60,11 @@ if (!existsSync(certPath) || !existsSync(keyPath)) {
 // and this server relays each connection to the plain-ws server repo dev server.
 const upstreamUrl = process.env.SERVER_URL ?? "ws://127.0.0.1:3000/ws";
 
-type Relay = { upstream: WebSocket | null; pending: (string | Buffer)[] };
+type Relay = { upstream: WebSocket | null; pending: (string | Uint8Array<ArrayBuffer>)[] };
+
+// Bun hands binary frames over as Buffers; copy them into a plain Uint8Array for WebSocket.send.
+const frame = (msg: string | Buffer): string | Uint8Array<ArrayBuffer> =>
+  typeof msg === "string" ? msg : new Uint8Array(msg);
 
 // Only 1000 and 3000-4999 may be sent in a close frame; anything else becomes 1011.
 const closeCode = (code: number): number =>
@@ -97,8 +101,8 @@ const server = Bun.serve<Relay>({
     },
     message(ws, msg) {
       const upstream = ws.data.upstream;
-      if (upstream?.readyState === WebSocket.OPEN) upstream.send(msg);
-      else ws.data.pending.push(msg);
+      if (upstream?.readyState === WebSocket.OPEN) upstream.send(frame(msg));
+      else ws.data.pending.push(frame(msg));
     },
     close(ws) {
       ws.data.upstream?.close();
