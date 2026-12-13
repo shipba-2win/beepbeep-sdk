@@ -11,9 +11,9 @@ import {
 } from "../src/index";
 import { DEFAULT_RECONNECT, reconnectDelayMs, resolveReconnect } from "../src/reconnect";
 import { type FakeServer, startFakeServer } from "./fake-server";
-import { waitFor } from "./helpers";
+import { stalledAudio, waitFor } from "./helpers";
 
-const fakeAudio = { unlock: async () => ({ sampleRate: 48_000 }) };
+const fakeAudio = stalledAudio();
 const FAST: ReconnectOptions = { initialDelayMs: 20, maxDelayMs: 100 };
 
 describe("reconnect policy", () => {

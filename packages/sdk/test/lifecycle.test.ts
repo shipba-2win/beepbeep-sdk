@@ -13,9 +13,9 @@ import {
   SessionCode,
 } from "../src/index";
 import { type FakeServer, startFakeServer } from "./fake-server";
-import { waitFor } from "./helpers";
+import { stalledAudio, waitFor } from "./helpers";
 
-const fakeAudio = { unlock: async () => ({ sampleRate: 48_000 }) };
+const fakeAudio = stalledAudio();
 
 /** Another device in the Session under test. */
 interface Member {
@@ -328,7 +328,7 @@ describe("session lifecycle: real client against the fake server", () => {
   test("peer.ready carries the sample rate and the configured Self-offset", async () => {
     const client = createBeepBeepClient(
       { serverUrl: fake.url, selfOffsetCm: 12 },
-      { audio: { unlock: async () => ({ sampleRate: 44_100 }) } },
+      { audio: stalledAudio(44_100) },
     );
     const a = await client.create({ name: "A" });
     await client.unlockAudio();
