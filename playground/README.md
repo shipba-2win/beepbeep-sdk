@@ -55,6 +55,19 @@ SERVER_URL=ws://127.0.0.1:8445/ws bun run playground
 
 Both devices use the default URL, and only the laptop needs to reach the dev server. You can still type another URL in the page, such as a `wss://` server with its own certificate. The URL is saved in the browser's local storage: if you used the page before, clear the field's saved value by setting it back to `wss://<page host>/ws`.
 
+## Diagnosing failed Rounds
+
+After every Round each device logs a `heard` event: recording length, peak and RMS level (dBFS), and where the strongest Chirps were found with their Confidence. The server aborts a Round with `low-confidence` when any Detection is below its threshold (0.5 by default), so `heard` shows which device and which Chirp was too weak. Two Chirps of about 0.9 is a clean Round; values near 0.02 mean the device heard no Chirp at all.
+
+Each recording is also uploaded to the playground server and saved as `playground/recordings/<time>-<name>.wav` with a `.json` next to it (gitignored). Replay them through the SDK's detection offline:
+
+```sh
+bun --conditions=beepbeep-source playground/replay.ts            # the 10 newest
+bun --conditions=beepbeep-source playground/replay.ts some.wav   # specific files
+```
+
+"Download last recording" saves the same WAV from the page.
+
 ## Manual test notes
 
 Setup: quiet room, laptop and phone speakers and microphones facing each other, placed 1 m apart (measured speaker to microphone as best you can), phone volume at about 70%.
