@@ -97,3 +97,25 @@ Results:
 ### iOS Safari notes
 
 _To fill in: iOS and Safari version, whether the microphone prompt and Unlock audio worked, whether AudioWorklet loaded, sample rate, whether the Chirp was heard and detected, what failed._
+
+## Test at known distance and analysis
+
+Put two devices at a measured distance, join both to a Session, unlock audio on both (the log
+shows the mic settings the browser applied; echo cancellation, noise suppression and auto gain
+should be `false`). On both devices tick "save ground truth" and type the same true distance in
+cm. Press "Run" on one device: it runs N Rounds, and each device uploads one record per Round
+to `playground/recordings/runs/<session>/` (`<roundId>-<name>.json` plus the recording `.wav`):
+Report, result or abort reason, true distance, Chirp, user agent and mic settings. Needs exactly
+two ready devices. Repeat at other distances and with other device pairs (a pair needs at least
+three devices overall for the calibration below).
+
+```sh
+bun run analyze [dir]     # default: playground/recordings
+```
+
+Prints, per device pair and distance: success rate, abort reasons, bias (median error), spread
+(std, IQR) and the slope of the error against distance. Then, per recording, whether the chosen
+peak looks like the direct sound or a later reflection (an earlier peak within 20 ms at 50 % or
+more of the chosen one), the devices whose mic processing is still on, and a least-squares
+Self-offset per device with the residual bias per pair. A residual near 0 means one offset per
+device is enough; a clear residual on a pair points at a per-pair correction.

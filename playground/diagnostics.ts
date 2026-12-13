@@ -1,5 +1,5 @@
 import { detectChirps, generateChirp } from "@beep-beep/dsp";
-import type { AudioEngine, ChirpSpec } from "@beep-beep/sdk";
+import type { AudioEngine, ChirpSpec, MicSettings } from "@beep-beep/sdk";
 
 /** What one device heard in one Round, as computed in the browser. */
 export interface RecordingSummary {
@@ -18,12 +18,15 @@ export interface RecordingSummary {
 export function withRecordingTap(
   engine: AudioEngine,
   onRecording: (samples: Float32Array, sampleRate: number) => void,
+  onUnlock?: (micSettings: MicSettings | null) => void,
 ): AudioEngine {
   let sampleRate = 0;
   return {
     async unlock() {
       const result = await engine.unlock();
       sampleRate = result.sampleRate;
+      // Only the Web Audio engine reports mic settings; other engines resolve without them.
+      onUnlock?.((result as { micSettings?: MicSettings }).micSettings ?? null);
       return result;
     },
     startRecording: () => engine.startRecording(),

@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import { saveGroundTruth } from "./ground-truth-store";
 import index from "./index.html";
 
 const dir = import.meta.dir;
@@ -103,6 +104,8 @@ const server = Bun.serve<Relay>({
     }
     if (url.pathname === "/debug/recording" && req.method === "POST")
       return saveRecording(req, url);
+    if (url.pathname === "/debug/ground-truth" && req.method === "POST")
+      return saveGroundTruth(req, recordingsDir);
     return new Response("Not found", { status: 404 });
   },
   websocket: {

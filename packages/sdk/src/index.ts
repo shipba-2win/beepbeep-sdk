@@ -23,6 +23,9 @@ export type { WebSocketConstructor } from "./transport";
 export * from "./types";
 export {
   createWebAudioEngine,
+  type MicSettings,
+  type WebAudioEngine,
   type WebAudioEngineOptions,
+  type WebAudioUnlockResult,
   webAudioEngine,
 } from "./web-audio-engine";

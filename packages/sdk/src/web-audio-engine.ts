@@ -12,8 +12,32 @@ export interface WebAudioEngineOptions {
   startTimeoutMs?: number;
 }
 
+/**
+ * Microphone settings the browser actually applied (`MediaStreamTrack.getSettings()`). A field
+ * is undefined when the browser doesn't report it. Useful to check that echo cancellation, noise
+ * suppression and auto gain are really off.
+ */
+export interface MicSettings {
+  echoCancellation?: boolean;
+  noiseSuppression?: boolean;
+  autoGainControl?: boolean;
+  sampleRate?: number;
+  channelCount?: number;
+}
+
+/** What {@link WebAudioEngine.unlock} resolves with: an `AudioEngine` result plus the mic settings. */
+export interface WebAudioUnlockResult {
+  sampleRate: number;
+  micSettings: MicSettings;
+}
+
+/** The Web Audio engine: an `AudioEngine` whose `unlock()` also reports the mic settings. */
+export interface WebAudioEngine extends AudioEngine {
+  unlock(): Promise<WebAudioUnlockResult>;
+}
+
 /** Capture and playback through Web Audio. Browser only; nothing runs until `unlock()`. */
-export function createWebAudioEngine(options: WebAudioEngineOptions = {}): AudioEngine {
+export function createWebAudioEngine(options: WebAudioEngineOptions = {}): WebAudioEngine {
   const maxSeconds = options.maxRecordingSeconds ?? 30;
   const startTimeoutMs = options.startTimeoutMs ?? 2000;
 
@@ -22,9 +46,9 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): Audio
   let node: AudioWorkletNode | null = null;
   let recording = false;
   let onFirstChunk: (() => void) | null = null;
-  let unlocking: Promise<{ sampleRate: number }> | null = null;
+  let unlocking: Promise<WebAudioUnlockResult> | null = null;
 
-  async function setUp(): Promise<{ sampleRate: number }> {
+  async function setUp(): Promise<WebAudioUnlockResult> {
     const g = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: unknown };
     const Ctor = g.AudioContext ?? (g.webkitAudioContext as typeof AudioContext | undefined);
     if (!Ctor) throw new BeepBeepError("internal", "Web Audio is not available");
@@ -94,7 +118,7 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): Audio
     ctx = context;
     ring = buffer;
     node = capture;
-    return { sampleRate: context.sampleRate };
+    return { sampleRate: context.sampleRate, micSettings: readMicSettings(stream) };
   }
 
   function ready(): { ctx: AudioContext; ring: RingBuffer; node: AudioWorkletNode } {
@@ -163,9 +187,22 @@ export function createWebAudioEngine(options: WebAudioEngineOptions = {}): Audio
   };
 }
 
+function readMicSettings(stream: MediaStream): MicSettings {
+  const s = stream.getAudioTracks()[0]?.getSettings() ?? {};
+  const out: MicSettings = {};
+  // Chrome may report echoCancellation as a string ("all", "remote-only", "none").
+  const echo = s.echoCancellation as boolean | string | undefined;
+  if (echo !== undefined) out.echoCancellation = echo !== false && echo !== "none";
+  if (s.noiseSuppression !== undefined) out.noiseSuppression = s.noiseSuppression;
+  if (s.autoGainControl !== undefined) out.autoGainControl = s.autoGainControl;
+  if (s.sampleRate !== undefined) out.sampleRate = s.sampleRate;
+  if (s.channelCount !== undefined) out.channelCount = s.channelCount;
+  return out;
+}
+
 function describe(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
 }
 
 /** Default engine of the client. */
-export const webAudioEngine: AudioEngine = createWebAudioEngine();
+export const webAudioEngine: WebAudioEngine = createWebAudioEngine();

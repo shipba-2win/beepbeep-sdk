@@ -1,3 +1,4 @@
+export * from "./calibration";
 export { chirpLength, generateChirp } from "./chirp";
 export type { CombinedPairDistance, CombineOptions } from "./combine";
 export { combineDistances, DEFAULT_AGREEMENT_TOLERANCE_CM, DEFAULT_MIN_AGREEING } from "./combine";
