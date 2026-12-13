@@ -39,6 +39,17 @@ export interface BeepBeepClientOptions {
   speedOfSound?: number;
   /** Reconnect and resume after a drop. `false` closes the session on the first drop. */
   reconnect?: false | ReconnectOptions;
+  /**
+   * Signed correction in cm per pair, keyed by the two Peer ids sorted and joined with `|` (see
+   * `pairBiasKey`). Added to that pair's Pair Distance in `round` events and `measure()` results
+   * on this client, before consistency checks and the tracker. `calibrate(..., { mode:
+   * "pair-bias" })` adds to it. Peer ids change between Sessions, so a table only fits the
+   * Peers it was learned for.
+   *
+   * Client-side only: the server and the other devices see uncorrected distances unless they
+   * are given the same table.
+   */
+  pairBiasCm?: Record<string, number>;
 }
 
 export interface CreateSessionOptions {
@@ -65,7 +76,10 @@ export interface SessionEvents {
   state: ConnectionState;
   /** A Round started, moved phase, or finished (`idle`). */
   roundPhase: RoundPhase | "idle";
-  /** A Round completed; sent to every member, whoever requested it. */
+  /**
+   * A Round completed; sent to every member, whoever requested it. Pairs the server left out are
+   * in `dropped`, and this client's pair bias is already applied to `distances`.
+   */
   round: RoundResult;
   /** A Round was aborted; sent to every member. */
   aborted: RoundAborted;
@@ -107,15 +121,33 @@ export interface BeepBeepSession {
   measure(options: MeasureOptions): Promise<RepeatedMeasureResult>;
 
   /**
-   * Run a Round with `peerId` placed `knownDistanceCm` away, derive this device's Self-offset
-   * from it, and use it for all later Rounds. With `options.repeats` the Self-offset is solved
-   * from the combined distance; it rejects if the Rounds don't agree on this pair.
+   * Run Rounds with only `peerId` and this device (so no other device can break them), with
+   * `peerId` placed `knownDistanceCm` away. By default it derives this device's Self-offset
+   * from the measurement and uses it for all later Rounds. With `options.repeats` the value is
+   * solved from the combined distance; it rejects if the Rounds don't agree on this pair.
+   *
+   * With `{ mode: "pair-bias" }` it learns the signed correction for this one pair instead
+   * (known minus measured, which may be negative), keeps it in this client (see
+   * {@link BeepBeepSession.pairBiasCm}) and applies it to later results. The server is not told:
+   * pair bias is client-side only.
    */
   calibrate(
     peerId: PeerId,
     knownDistanceCm: number,
-    options?: CalibrateOptions,
+    options: PairBiasCalibrateOptions,
+  ): Promise<{ pairBiasCm: number }>;
+  calibrate(
+    peerId: PeerId,
+    knownDistanceCm: number,
+    options?: SelfOffsetCalibrateOptions,
   ): Promise<{ selfOffsetCm: number }>;
+
+  /**
+   * The pair bias this client applies, keyed by `pairBiasKey(a, b)` (the sorted ids joined with
+   * `|`): the `pairBiasCm` client option plus what `calibrate({ mode: "pair-bias" })` learned.
+   * Returns a copy. Client-side only: other devices don't see these corrections.
+   */
+  pairBiasCm(): Record<string, number>;
 
   /** Leave the Session and close the connection. */
   leave(): Promise<void>;
@@ -147,13 +179,29 @@ export class BeepBeepError extends Error {
 /** Largest Self-offset `calibrate()` accepts by default, in cm (a laptop's speaker-to-mic span). */
 export const DEFAULT_MAX_SELF_OFFSET_CM = 40;
 
-export interface CalibrateOptions extends MeasureOptions {
+/** What `calibrate()` solves: the device's Self-offset (>= 0), or one pair's signed bias. */
+export type CalibrationMode = "self-offset" | "pair-bias";
+
+/** `calibrate()` always runs its Rounds over the two devices, so `peers` is not an option. */
+interface CalibrateBaseOptions extends Omit<MeasureOptions, "peers"> {
   /**
    * Reject a solved Self-offset above this, in cm, instead of storing it. Default
-   * {@link DEFAULT_MAX_SELF_OFFSET_CM}. Offsets below 0 are always rejected.
+   * {@link DEFAULT_MAX_SELF_OFFSET_CM}. Offsets below 0 are always rejected. Self-offset mode only.
    */
   maxSelfOffsetCm?: number;
 }
+
+export interface SelfOffsetCalibrateOptions extends CalibrateBaseOptions {
+  /** Default: solve this device's Self-offset. */
+  mode?: "self-offset";
+}
+
+export interface PairBiasCalibrateOptions extends CalibrateBaseOptions {
+  /** Learn the signed correction of this pair instead of a Self-offset. */
+  mode: "pair-bias";
+}
+
+export type CalibrateOptions = SelfOffsetCalibrateOptions | PairBiasCalibrateOptions;
 
 /**
  * `calibrate()` solved a Self-offset no device can have, so the measurement it came from was

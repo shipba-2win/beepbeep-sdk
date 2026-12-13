@@ -7,13 +7,35 @@ import {
   type InconsistentPair,
   layout,
 } from "@beep-beep/dsp";
-import type { PairDistance, RoundResult } from "@beep-beep/protocol";
+import type { DroppedPair, PairDistance, PeerId, Position, RoundResult } from "@beep-beep/protocol";
 import { BeepBeepError, RoundAbortedError } from "./types";
 
 /** Upper bound for `repeats`, so a typo can't keep every device beeping for minutes. */
 export const MAX_REPEATS = 20;
 
+/**
+ * Layout of the Peers that appear in at least one of `distances` (in `order` order), or null
+ * when fewer than 3 do. Same rule as `RoundResult.layout`, so a Round with dropped pairs gets a
+ * Layout of the Peers it could still measure.
+ */
+export function layoutOf(
+  order: readonly PeerId[],
+  distances: readonly PairDistance[],
+): Position[] | null {
+  const seen = new Set(distances.flatMap((d) => [d.a, d.b]));
+  return layout(
+    order.filter((id) => seen.has(id)),
+    distances,
+  );
+}
+
 export interface MeasureOptions extends CombineOptions {
+  /**
+   * Run the Rounds over only these Peers (at least 2 distinct Ready Peers of the Session; this
+   * device need not be one of them). Default: every Ready Peer. The server answers
+   * `not-enough-peers` or `peer-not-found` for a bad subset.
+   */
+  peers?: PeerId[];
   /** Rounds to run back to back and combine by median. Default 1. */
   repeats?: number;
   /**
@@ -32,7 +54,7 @@ export interface MeasureOptions extends CombineOptions {
  * What {@link BeepBeepSession.measure} resolves with when given options. `distances` holds the
  * combined Pair Distance of every pair that was not rejected, with the combined Confidence, and
  * `layout` is solved from them. `roundId`, `order`, `reports` and `completedAt` are the last
- * Round's.
+ * Round's, except `dropped`: the pairs the server left out and that no Round measured.
  */
 export interface RepeatedMeasureResult extends RoundResult {
   /** Every pair, including rejected ones (`cm: null`), with spread and agreement count. */
@@ -108,13 +130,32 @@ export async function measureRepeated(
   const distances: PairDistance[] = pairs.flatMap((p) =>
     p.cm === null ? [] : [{ a: p.a, b: p.b, cm: p.cm, confidence: p.confidence }],
   );
+  const { dropped: _lastDropped, ...rest } = last;
+  const dropped = stillDropped(rounds, distances);
   return {
-    ...last,
+    ...rest,
+    ...(dropped.length > 0 ? { dropped } : {}),
     distances,
-    layout: layout(last.order, distances),
+    layout: layoutOf(last.order, distances),
     pairs,
     rounds,
     retries,
     inconsistent,
   };
+}
+
+/** Pairs some Round dropped that no Round measured; the latest reason wins. */
+function stillDropped(
+  rounds: readonly RoundResult[],
+  distances: readonly PairDistance[],
+): DroppedPair[] {
+  const key = (a: PeerId, b: PeerId) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  const measured = new Set(distances.map((d) => key(d.a, d.b)));
+  const dropped = new Map<string, DroppedPair>();
+  for (const round of rounds) {
+    for (const d of round.dropped ?? []) {
+      if (!measured.has(key(d.a, d.b))) dropped.set(key(d.a, d.b), d);
+    }
+  }
+  return [...dropped.values()];
 }

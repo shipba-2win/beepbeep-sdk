@@ -15,6 +15,7 @@ export {
   type MockClientOptions,
   type MockControls,
 } from "./mock";
+export { applyPairBias, type PairBiasTable, pairBiasKey } from "./pair-bias";
 export {
   MAX_REPEATS,
   type MeasureOptions,
