@@ -15,21 +15,21 @@
     },
     "packages/dsp": {
       "name": "@beep-beep/dsp",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@beep-beep/protocol": "workspace:*",
       },
     },
     "packages/protocol": {
       "name": "@beep-beep/protocol",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "zod": "^4.6.7",
       },
     },
     "packages/sdk": {
       "name": "@beep-beep/sdk",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@beep-beep/dsp": "workspace:*",
         "@beep-beep/protocol": "workspace:*",
