@@ -1,10 +1,12 @@
 import {
   type ChirpSpec,
   type ClientMessageInput,
+  type MessageOf,
   type Peer,
   type PeerId,
   type PeerRole,
   PROTOCOL_VERSION,
+  type ResumeToken,
   type RoundPhase,
   type RoundResult,
   type ServerMessage,
@@ -12,6 +14,7 @@ import {
   type SessionState,
 } from "@beepbeep/protocol";
 import { Emitter } from "./emitter";
+import { type ReconnectPolicy, reconnectDelayMs, resolveReconnect } from "./reconnect";
 import { Transport, type WebSocketConstructor } from "./transport";
 import {
   type BeepBeepClient,
@@ -21,8 +24,11 @@ import {
   type ConnectionState,
   type CreateSessionOptions,
   type JoinSessionOptions,
+  RoundAbortedError,
   type SessionEvents,
 } from "./types";
+
+type Welcome = MessageOf<ServerMessage, "welcome">;
 
 /** Unlocks audio from a user gesture. The real implementation lands with the AudioEngine. */
 export interface AudioUnlocker {
@@ -59,6 +65,7 @@ export function createBeepBeepClient(
   if (!WS) throw new BeepBeepError("internal", "No WebSocket implementation available");
   const audio = deps.audio ?? webAudioUnlocker;
   const selfOffsetCm = options.selfOffsetCm ?? 0;
+  const reconnect = resolveReconnect(options.reconnect);
   let sampleRate: number | null = null;
   let current: RealSession | null = null;
 
@@ -66,9 +73,16 @@ export function createBeepBeepClient(
     if (current) await current.leave();
     const transport = await Transport.open(options.serverUrl, WS);
     try {
-      const peerId = await handshake(transport);
-      const session = new RealSession(transport, peerId, selfOffsetCm, () => {
-        if (current === session) current = null;
+      const welcome = await handshake(transport);
+      const session = new RealSession({
+        transport,
+        welcome,
+        selfOffsetCm,
+        reconnect,
+        connect: () => Transport.open(options.serverUrl, WS),
+        onClosed: () => {
+          if (current === session) current = null;
+        },
       });
       await session.start(request);
       current = session;
@@ -94,12 +108,12 @@ export function createBeepBeepClient(
   };
 }
 
-/** Send `hello` and resolve with this connection's Peer id. */
-function handshake(transport: Transport): Promise<PeerId> {
+/** Send `hello` and resolve with the server's `welcome`. */
+function handshake(transport: Transport): Promise<Welcome> {
   return new Promise((resolve, reject) => {
     transport.listen({
       message(message) {
-        if (message.type === "welcome") resolve(message.peerId);
+        if (message.type === "welcome") resolve(message);
         else if (message.type === "error") reject(new BeepBeepError(message.code, message.message));
       },
       invalid: reject,
@@ -109,20 +123,72 @@ function handshake(transport: Transport): Promise<PeerId> {
   });
 }
 
+/** Outcome of one attempt to resume a seat on a fresh connection. */
+type ResumeOutcome =
+  | { kind: "resumed"; welcome: Welcome }
+  /** The server answered and refused (or resumed something else); retrying won't help. */
+  | { kind: "refused"; error: BeepBeepError }
+  /** The connection failed before the server answered; worth another attempt. */
+  | { kind: "lost" };
+
+/** Send `hello {resumeToken}` and wait for the server's verdict. */
+function resumeHandshake(transport: Transport, token: ResumeToken): Promise<ResumeOutcome> {
+  return new Promise((resolve) => {
+    transport.listen({
+      message(message) {
+        if (message.type === "welcome") resolve({ kind: "resumed", welcome: message });
+        else if (message.type === "error") {
+          resolve({ kind: "refused", error: new BeepBeepError(message.code, message.message) });
+        }
+      },
+      invalid: (error) => resolve({ kind: "refused", error }),
+      close: () => resolve({ kind: "lost" }),
+    });
+    try {
+      transport.send({ type: "hello", v: PROTOCOL_VERSION, resumeToken: token });
+    } catch {
+      resolve({ kind: "lost" });
+    }
+  });
+}
+
+interface RealSessionInit {
+  transport: Transport;
+  welcome: Welcome;
+  selfOffsetCm: number;
+  /** null when reconnecting is off. */
+  reconnect: ReconnectPolicy | null;
+  /** Open a new connection to the same server. */
+  connect(): Promise<Transport>;
+  onClosed(): void;
+}
+
 class RealSession implements BeepBeepSession {
   private readonly events = new Emitter<SessionEvents>();
   private snapshot: SessionState | null = null;
   private pending: { resolve(): void; reject(err: BeepBeepError): void } | null = null;
+  private measuring: { resolve(r: RoundResult): void; reject(err: Error): void } | null = null;
   private selfOffset: number;
+  private transport: Transport;
+  private resumeToken: ResumeToken;
+  private readonly selfId: PeerId;
+  private leaving = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Connection being set up by a reconnect attempt, so `leave()` can abort it. */
+  private attempt: Transport | null = null;
+  /** Sample rate to announce once the connection is back, if audio unlocked while it was down. */
+  private deferredReady: number | null = null;
   connection: ConnectionState = "connected";
 
-  constructor(
-    private readonly transport: Transport,
-    private readonly selfId: PeerId,
-    selfOffsetCm: number,
-    private readonly onClosed: () => void,
-  ) {
-    this.selfOffset = selfOffsetCm;
+  constructor(private readonly init: RealSessionInit) {
+    this.selfOffset = init.selfOffsetCm;
+    this.selfId = init.welcome.peerId;
+    this.resumeToken = init.welcome.resumeToken;
+    this.transport = init.transport;
+    this.listenTo(init.transport);
+  }
+
+  private listenTo(transport: Transport): void {
     transport.listen({
       message: (m) => this.handle(m),
       invalid: (err) => this.fail(err),
@@ -171,12 +237,34 @@ class RealSession implements BeepBeepSession {
 
   /** Tell the server this Peer can take part in Rounds. No-op for Observers and closed sessions. */
   markReady(sampleRate: number): void {
+    if (this.connection === "reconnecting") {
+      this.deferredReady = sampleRate;
+      return;
+    }
     if (this.connection !== "connected" || this.self.role !== "peer") return;
     this.transport.send({ type: "peer.ready", sampleRate, selfOffsetCm: this.selfOffset });
   }
 
-  async measure(): Promise<RoundResult> {
-    throw new BeepBeepError("internal", "measure() is not implemented yet");
+  /**
+   * Asks the server for a Round and waits for its outcome. Emitting and recording are not
+   * implemented yet, so only the request and the server's verdict are handled here.
+   */
+  measure(): Promise<RoundResult> {
+    if (this.connection !== "connected") {
+      return Promise.reject(new BeepBeepError("internal", `Not connected (${this.connection})`));
+    }
+    if (this.measuring) {
+      return Promise.reject(new BeepBeepError("busy", "A measurement is already running"));
+    }
+    return new Promise((resolve, reject) => {
+      this.measuring = { resolve, reject };
+      try {
+        this.transport.send({ type: "round.request" });
+      } catch (err) {
+        this.measuring = null;
+        reject(err);
+      }
+    });
   }
 
   async calibrate(): Promise<{ selfOffsetCm: number }> {
@@ -185,6 +273,11 @@ class RealSession implements BeepBeepSession {
 
   async leave(): Promise<void> {
     if (this.connection === "closed") return;
+    this.leaving = true;
+    if (this.connection === "reconnecting") {
+      this.finish();
+      return;
+    }
     if (this.transport.isOpen) this.transport.send({ type: "session.leave" });
     this.transport.close();
   }
@@ -208,11 +301,27 @@ class RealSession implements BeepBeepSession {
         if (this.roundPhase !== phase) this.events.emit("roundPhase", this.roundPhase);
         return;
       }
-      case "error":
-        this.fail(new BeepBeepError(message.code, message.message));
+      case "round.result":
+        this.events.emit("round", message.result);
+        this.measuring?.resolve(message.result);
+        this.measuring = null;
         return;
+      case "round.aborted": {
+        this.events.emit("aborted", message);
+        this.measuring?.reject(new RoundAbortedError(message));
+        this.measuring = null;
+        return;
+      }
+      case "error": {
+        const error = new BeepBeepError(message.code, message.message);
+        if (message.inReplyTo === "round.request" && this.measuring) {
+          this.measuring.reject(error);
+          this.measuring = null;
+        } else this.fail(error);
+        return;
+      }
       default:
-        // Round messages are handled once measure() exists.
+        // round.start/emit/stop need the audio engine and are handled with Rounds.
         return;
     }
   }
@@ -227,14 +336,104 @@ class RealSession implements BeepBeepSession {
     }
   }
 
+  /** The active connection closed. Reconnect if allowed, otherwise the session is over. */
   private handleClose(): void {
-    const wasConnected = this.connection === "connected";
     if (this.pending) {
       this.pending.reject(new BeepBeepError("internal", "Connection closed"));
       this.pending = null;
     }
-    this.connection = "closed";
-    this.onClosed();
-    if (wasConnected) this.events.emit("state", "closed");
+    this.rejectMeasure();
+    const policy = this.init.reconnect;
+    if (this.leaving || !policy || this.connection !== "connected") {
+      this.finish();
+      return;
+    }
+    this.setConnection("reconnecting");
+    this.scheduleAttempt(1, policy);
+  }
+
+  private rejectMeasure(): void {
+    this.measuring?.reject(new BeepBeepError("internal", "Connection lost during the Round"));
+    this.measuring = null;
+  }
+
+  private scheduleAttempt(n: number, policy: ReconnectPolicy): void {
+    this.retryTimer = setTimeout(
+      () => {
+        this.retryTimer = null;
+        void this.tryResume(n, policy);
+      },
+      reconnectDelayMs(n, policy),
+    );
+  }
+
+  /** One reconnect attempt: open a connection, send `hello {resumeToken}`, apply the verdict. */
+  private async tryResume(n: number, policy: ReconnectPolicy): Promise<void> {
+    const outcome = await this.openAndResume();
+    if (this.connection !== "reconnecting") {
+      // leave() ran while the attempt was in flight.
+      this.attempt?.close();
+      this.attempt = null;
+      return;
+    }
+    const transport = this.attempt;
+    this.attempt = null;
+    if (outcome.kind === "lost") {
+      transport?.close();
+      if (n >= policy.maxAttempts) {
+        this.giveUp(new BeepBeepError("internal", `Could not reconnect after ${n} attempts`));
+      } else this.scheduleAttempt(n + 1, policy);
+      return;
+    }
+    if (outcome.kind === "refused") {
+      this.giveUp(outcome.error);
+      return;
+    }
+    const { welcome } = outcome;
+    if (!transport || !welcome.resumed || welcome.peerId !== this.selfId) {
+      this.giveUp(new BeepBeepError("resume-failed", "The server did not resume this seat"));
+      return;
+    }
+    this.transport = transport;
+    this.resumeToken = welcome.resumeToken;
+    this.listenTo(transport);
+    this.setConnection("connected");
+    if (this.deferredReady !== null) {
+      const rate = this.deferredReady;
+      this.deferredReady = null;
+      this.markReady(rate);
+    }
+  }
+
+  private async openAndResume(): Promise<ResumeOutcome> {
+    try {
+      this.attempt = await this.init.connect();
+    } catch {
+      return { kind: "lost" };
+    }
+    return resumeHandshake(this.attempt, this.resumeToken);
+  }
+
+  private giveUp(error: BeepBeepError): void {
+    this.attempt?.close();
+    this.attempt = null;
+    this.events.emit("error", error);
+    this.finish();
+  }
+
+  /** End the session for good: stop retrying, close the socket and tell the owner. */
+  private finish(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.rejectMeasure();
+    this.transport.close();
+    this.init.onClosed();
+    this.setConnection("closed");
+  }
+
+  private setConnection(state: ConnectionState): void {
+    if (this.connection === state) return;
+    this.connection = state;
+    this.events.emit("state", state);
   }
 }
