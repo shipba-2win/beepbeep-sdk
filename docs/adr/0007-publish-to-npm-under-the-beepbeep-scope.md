@@ -14,4 +14,4 @@ Packages ship ESM JavaScript (bundled per package with `bun build`, dependencies
 
 - A human must create the `beepbeep` npm organisation (or confirm ownership of the scope), create an automation token that can publish to it and store it as the `NPM_TOKEN` secret before the first release.
 - Published versions are immutable. A mistaken release is fixed by publishing a new version and deprecating the old one.
-- The source `exports` point at `dist`, so tests and typecheck build first (`tsc -b` runs inside `bun run test`).
+- Published `exports` resolve to `dist`. In the repo, tests opt into a `beepbeep-source` export condition that points at `src`, so they run on a clean checkout without a build. The condition stays in the published manifest, pointing at a file that isn't shipped; no consumer sets it.

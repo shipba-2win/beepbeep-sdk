@@ -23,7 +23,7 @@ bun run check:pack     # tarballs contain only dist, README and package.json
 bun run check:install  # install the tarballs into temp projects and import them
 ```
 
-Package `exports` point at `dist/`, so a package must be built before another one can import it. `tsc -b` (project references) does that in dependency order, and `bun run test` runs it first. If you run `bun test` directly, run `bun run build` first.
+Nothing needs building before tests. Each package's `exports` has a `beepbeep-source` condition pointing at `src/index.ts`, listed before `types` and `import` (which point at `dist/`). `bun run test` passes `--conditions=beepbeep-source`, so tests import the other packages' TypeScript source; a bare `bun test` doesn't, so use `bun run test`. The playground's dev server resolves `@beepbeep/*` to source through `scripts/workspace-source-plugin.ts` (`[serve.static]` in `bunfig.toml`). `tsc -b` ignores the condition and builds each package's `.d.ts` in reference order. Consumers never set `beepbeep-source`, so they get `dist/`.
 
 ## Versioning
 

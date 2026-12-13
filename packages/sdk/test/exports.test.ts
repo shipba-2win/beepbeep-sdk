@@ -12,10 +12,14 @@ const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as {
 describe("the fake server is not reachable from the package", () => {
   test("package.json exposes only the built entry point (and package.json)", () => {
     expect(pkg.exports).toEqual({
-      ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
+      ".": {
+        "beepbeep-source": "./src/index.ts",
+        types: "./dist/index.d.ts",
+        import: "./dist/index.js",
+      },
       "./package.json": "./package.json",
     });
-    expect(pkg.files).toEqual(["dist", "README.md"]);
+    expect(pkg.files).toEqual(["dist", "!dist/.tsbuildinfo", "README.md"]);
   });
 
   test("the public exports contain no fake server", () => {
@@ -28,6 +32,7 @@ describe("the fake server is not reachable from the package", () => {
     const result = await Bun.build({
       entrypoints: [join(pkgDir, "src/index.ts")],
       target: "browser",
+      conditions: ["beepbeep-source"],
       metafile: true,
     });
     expect(result.success).toBe(true);
