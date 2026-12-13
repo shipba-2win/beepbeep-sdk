@@ -1,6 +1,8 @@
 import {
   type BeepBeepSession,
   createBeepBeepClient,
+  DEFAULT_CHIRP_SPEC,
+  NEAR_ULTRASONIC_CHIRP_SPEC,
   type SessionEventName,
   webAudioEngine,
 } from "@beep-beep/sdk";
@@ -20,6 +22,9 @@ const peersEl = $("peers");
 const logEl = $("log");
 const peerSelect = $<HTMLSelectElement>("calibrate-peer");
 const calibrateCm = $<HTMLInputElement>("calibrate-cm");
+// The Chirp is chosen by whoever creates the Session; joiners use the Session's.
+const chirpSelect = $<HTMLSelectElement>("chirp");
+chirpSelect.value = localStorage.getItem("bb.chirp") ?? "audible";
 
 const buttons = {
   create: $<HTMLButtonElement>("create"),
@@ -159,7 +164,10 @@ buttons.unlock.onclick = () =>
 buttons.create.onclick = () =>
   guarded("create", async () => {
     localStorage.setItem("bb.name", nameInput.value);
-    attach(await getClient().create({ name: nameInput.value }));
+    const chirp =
+      chirpSelect.value === "ultrasonic" ? NEAR_ULTRASONIC_CHIRP_SPEC : DEFAULT_CHIRP_SPEC;
+    localStorage.setItem("bb.chirp", chirpSelect.value);
+    attach(await getClient().create({ name: nameInput.value, chirp }));
   });
 
 buttons.join.onclick = () =>
