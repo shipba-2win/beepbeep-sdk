@@ -65,9 +65,9 @@ The reason is on `RoundAbortedError.reason`, and in the `aborted` event.
 
 Check the `BeepBeepError` code. `not-enough-peers` means fewer than two devices have unlocked audio. `busy` means a Round is already running. `forbidden` means an Observer asked for a Round. An `internal` error with a message about missing samples means the browser lost part of the recording during the Round, so sample counts would have been wrong. Retry. See [Errors](api.md#errors).
 
-## Why are distances a few cm too short or too long?
+## Why are distances a few cm off?
 
-Most likely the Self-offset. Every device has a gap between its speaker and microphone, and the default is 0. Calibrate at a known distance, or set `selfOffsetCm`. See [Calibration and Self-offset](accuracy-and-devices.md#calibration-and-self-offset). Temperature also matters a little: set `speedOfSound` if the room is not near 20 °C.
+If they read too short, most likely the Self-offset: every device has a gap between its speaker and microphone, and the default is 0, which shortens every distance by the average of the two gaps. Calibrate at a known distance, or set `selfOffsetCm`. See [Calibration and Self-offset](accuracy-and-devices.md#calibration-and-self-offset). If they read too long, check how the true distance was measured (speaker to microphone, not device edges) and that the devices see each other directly: an echo taken for the direct sound always adds distance. Temperature also matters a little: set `speedOfSound` if the room is not near 20 °C.
 
 ## Can I use it without a server?
 

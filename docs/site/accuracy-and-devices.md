@@ -44,7 +44,7 @@ All Peers in a Session use one Chirp. You pick it in `create({ name, chirp })`, 
 
 ## Calibration and Self-offset
 
-Every device has a distance between its speaker and its microphone: a few centimetres on a phone, up to about 30 cm on a laptop. This is the Self-offset. The formula adds the average of the two devices' Self-offsets to the distance. By default it is 0, which makes distances too short or too long by up to a few centimetres, depending on how the devices face each other.
+Every device has a distance between its speaker and its microphone: a few centimetres on a phone, up to about 30 cm on a laptop. This is the Self-offset. The formula adds the average of the two devices' Self-offsets to the distance. By default it is 0, so distances read too short by the average of the two devices' speaker-to-microphone distances: typically a few centimetres between phones, more with a laptop.
 
 Two ways to set it:
 
