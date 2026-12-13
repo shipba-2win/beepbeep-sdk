@@ -70,9 +70,10 @@ function confidenceFromPnr(pnr: number): number {
  * correlation gives a smooth envelope, so parabolic interpolation yields sub-sample positions
  * even for carriers near Nyquist.
  *
- * Confidence compares each peak with the envelope's median, the matched filter's own noise
- * floor. Sound outside the Chirp's band (voices, fans) and the Chirp's echoes don't lower it,
- * unlike a plain normalised correlation. It is 0 for peaks noise alone produces and above 0.9
+ * Confidence compares each peak with the envelope's median in the two Chirp lengths before it,
+ * the matched filter's own noise floor before the Chirp arrives. Sound outside the Chirp's band
+ * (voices, fans) and the Chirp's reverb tail don't lower it, unlike a plain normalised
+ * correlation. It is 0 for peaks noise alone produces and above 0.9
  * for a clear Chirp.
  *
  * Each hit is moved to the direct sound, which can be weaker than a reflection: the earliest
@@ -178,7 +179,10 @@ export function detectChirps(
         firstArrival(env, best, window, Math.max(ratio * peak, minPnr * noise)),
       );
     }
-    const confidence = confidenceFromPnr(peak / noise);
+    // Confidence is measured against the noise before the Chirp arrives. After the peak, the
+    // envelope holds the Chirp's own reverb, which says nothing about whether it was heard.
+    const ambient = Math.max(noiseBefore(env, best, guard, span) ?? noise, floor);
+    const confidence = confidenceFromPnr(peak / ambient);
     hits.push({ sampleIndex, confidence });
     const lo = Math.max(0, best - separation + 1);
     const hi = Math.min(lags - 1, best + separation - 1);
@@ -231,6 +235,22 @@ function localNoise(env: Float64Array, k: number, guard: number, span: number): 
   for (let i = k + guard + 1; i <= Math.min(env.length - 1, k + guard + span); i++)
     values.push(env[i] as number);
   return median(Float64Array.from(values));
+}
+
+/**
+ * Median of the envelope in the `span` samples before `k - guard`: the background noise before
+ * the Chirp. Undefined when fewer than half of those samples exist (a hit near the start).
+ */
+function noiseBefore(
+  env: Float64Array,
+  k: number,
+  guard: number,
+  span: number,
+): number | undefined {
+  const end = Math.max(0, k - guard);
+  const start = Math.max(0, end - span);
+  if (end - start < span / 2) return undefined;
+  return median(env.subarray(start, end));
 }
 
 /** Earliest local maximum in [peak - window, peak] at or above `level`; `peak` if none. */
