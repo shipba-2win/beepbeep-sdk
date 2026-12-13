@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_CHIRP_SPEC, NEAR_ULTRASONIC_CHIRP_SPEC } from "@beep-beep/sdk";
-import { chirpFromDraft, diffSettings, draftFromChirp, parseSettings, presetOf } from "./settings";
+import {
+  chirpFromDraft,
+  diffSettings,
+  draftFromChirp,
+  parseSettings,
+  presetOf,
+  withSelfOffset,
+} from "./settings";
 
 describe("Chirp form", () => {
   test("presets are the SDK's two Chirps", () => {
@@ -76,5 +83,14 @@ describe("device settings", () => {
       "detection.minSeparation": { from: "default", to: 100 },
     });
     expect(diffSettings(a, a)).toEqual({});
+  });
+});
+
+describe("Self-offset storage", () => {
+  test("a solved offset is stored rounded and read back as the device's setting", () => {
+    const raw = withSelfOffset({ repeats: "5" }, 12.34);
+    expect(raw).toEqual({ repeats: "5", selfOffsetCm: "12.3" });
+    expect(parseSettings(raw).settings).toMatchObject({ selfOffsetCm: 12.3, repeats: 5 });
+    expect(parseSettings(withSelfOffset(raw, 0)).settings.selfOffsetCm).toBe(0);
   });
 });

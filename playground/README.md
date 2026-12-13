@@ -63,7 +63,7 @@ The room lives in memory in `serve.ts`: `GET /dev/room` (state), `POST /dev/room
 
 **Switching the Chirp.** A Chirp is fixed per Session ([ADR 0002](../docs/adr/0002-tdma-rounds-with-one-shared-chirp.md)), so the Settings panel's "Apply to room" makes the page that pressed it create a new Session with the new Chirp. Every page leaves the old Session, joins the new one and announces itself Ready again (the audio stays unlocked). Presets are audible 2-6 kHz / 50 ms and near-ultrasonic 17.5-20.5 kHz / 100 ms; custom values are checked with the protocol's `ChirpSpec`.
 
-**Settings** (collapsible, saved in the browser). Per device: Rounds per measurement, consistency tolerance and max range, max Self-offset, Self-offset, tracker settings and detection settings (`detection` in the client options; blank means the SDK default). A change is logged with the effective values. Self-offset and detection live in the client, so changing them rejoins the room with a fresh client; Calibrate fills in the solved Self-offset, which a later Session then uses.
+**Settings** (collapsible, saved in the browser). Per device: Rounds per measurement, consistency tolerance and max range, max Self-offset, Self-offset, tracker settings and detection settings (`detection` in the client options; blank means the SDK default). A change is logged with the effective values. Self-offset and detection live in the client, so changing them rejoins the room with a fresh client; Calibrate fills in the solved Self-offset. The offset is kept per device in the browser: a Chirp switch, a recreated Session and a reload all announce it again in the new Session. "Reset offset" in the panel sets it back to 0 cm.
 
 ### End-to-end check
 
