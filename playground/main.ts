@@ -25,8 +25,9 @@ const buttons = {
   clear: $<HTMLButtonElement>("clear"),
 };
 
-// The server URL is remembered per browser; default is the server repo's dev server on this host.
-const defaultUrl = `ws://${location.hostname}:3000/ws`;
+// Default is the playground's own /ws relay (same origin, wss), which forwards to SERVER_URL.
+// The URL is remembered per browser.
+const defaultUrl = `wss://${location.host}/ws`;
 serverUrl.value = localStorage.getItem("bb.serverUrl") ?? defaultUrl;
 nameInput.value =
   localStorage.getItem("bb.name") ?? `device-${Math.floor(Math.random() * 900 + 100)}`;
